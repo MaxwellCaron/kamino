@@ -41,20 +41,6 @@ func (c *Client) CreatePool(ctx context.Context, poolID string, comment *string)
 	return c.post(ctx, "/api2/json/pools", payload, &resp)
 }
 
-func (c *Client) UpdatePoolComment(ctx context.Context, poolID string, comment *string) error {
-	payload := map[string]string{
-		"poolid": poolID,
-	}
-	if comment != nil {
-		payload["comment"] = *comment
-	} else {
-		payload["comment"] = ""
-	}
-
-	var resp apiResponse[any]
-	return c.put(ctx, "/api2/json/pools/", payload, &resp)
-}
-
 func (c *Client) DeletePool(ctx context.Context, poolID string) error {
 	var resp apiResponse[any]
 	return c.delete(ctx, poolEndpoint(poolID), &resp)
@@ -86,37 +72,6 @@ func (c *Client) DeletePools(ctx context.Context, poolIDs []string) error {
 	}
 
 	return nil
-}
-
-// CreatePoolWithComment ensures every ancestor pool exists parent-first, then sets the comment on the leaf.
-func (c *Client) CreatePoolWithComment(ctx context.Context, poolID string, comment string) error {
-	if err := c.EnsurePool(ctx, poolID, nil); err != nil {
-		return fmt.Errorf("ensuring pool: %w", err)
-	}
-	if comment == "" {
-		return nil
-	}
-	if err := c.UpdatePoolComment(ctx, poolID, &comment); err != nil {
-		return fmt.Errorf("setting pool comment: %w", err)
-	}
-	return nil
-}
-
-func (c *Client) AddVMToPool(ctx context.Context, poolID string, vmid int) error {
-	var resp apiResponse[any]
-	return c.put(ctx, "/api2/json/pools/", map[string]string{
-		"poolid": poolID,
-		"vms":    fmt.Sprintf("%d", vmid),
-	}, &resp)
-}
-
-func (c *Client) RemoveVMFromPool(ctx context.Context, poolID string, vmid int) error {
-	var resp apiResponse[any]
-	return c.put(ctx, "/api2/json/pools/", map[string]string{
-		"poolid": poolID,
-		"vms":    fmt.Sprintf("%d", vmid),
-		"delete": "1",
-	}, &resp)
 }
 
 func poolEndpoint(poolID string) string {

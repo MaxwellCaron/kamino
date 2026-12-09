@@ -9,6 +9,7 @@ import (
 	"context"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const createChildFolder = `-- name: CreateChildFolder :one
@@ -78,8 +79,24 @@ func (q *Queries) EnableProxmoxInventoryImport(ctx context.Context) error {
 	return err
 }
 
+const folderContainsPodOperation = `-- name: FolderContainsPodOperation :one
+WITH RECURSIVE subtree AS (
+    SELECT i.id FROM inventory_items i WHERE i.id = $1
+    UNION ALL
+    SELECT i.id FROM inventory_items i JOIN subtree s ON i.parent_id = s.id
+)
+SELECT EXISTS(SELECT 1 FROM subtree JOIN pod_operations ON pod_operations.folder_id = subtree.id)::boolean
+`
+
+func (q *Queries) FolderContainsPodOperation(ctx context.Context, folderID uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, folderContainsPodOperation, folderID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const getAllInventoryItems = `-- name: GetAllInventoryItems :many
-SELECT ii.id, ii.parent_id, ii.kind, ii.name, ii.description,
+SELECT ii.id, ii.parent_id, ii.kind, ii.name, ii.description, ii.proxmox_pool_id, ii.owns_proxmox_pool,
        ii.vm_limit AS direct_vm_limit,
        (CASE
          WHEN ii.kind = 'folder' THEN COALESCE(inventory_folder_effective_vm_limit(ii.id), 0)
@@ -89,7 +106,8 @@ SELECT ii.id, ii.parent_id, ii.kind, ii.name, ii.description,
          WHEN ii.kind = 'folder' THEN inventory_folder_vm_count(ii.id, NULL)
          ELSE 0
        END)::INTEGER AS vm_count,
-       pv.node, pv.vmid, pv.guest_type, pv.is_template, pv.notes, pv.cpu_count, pv.memory_mb, pv.disk_gb
+       pv.node, pv.vmid, pv.guest_type, pv.is_template, pv.notes, pv.cpu_count, pv.memory_mb, pv.disk_gb,
+       pv.upstream_uuid, pv.observed_pool_id, pv.observation_status, pv.last_seen_at, pv.last_checked_at
 FROM inventory_items ii
 LEFT JOIN proxmox_vms pv ON pv.inventory_item_id = ii.id
 ORDER BY
@@ -99,22 +117,29 @@ ORDER BY
 `
 
 type GetAllInventoryItemsRow struct {
-	ID               uuid.UUID         `json:"id"`
-	ParentID         *uuid.UUID        `json:"parent_id"`
-	Kind             InventoryItemKind `json:"kind"`
-	Name             string            `json:"name"`
-	Description      *string           `json:"description"`
-	DirectVmLimit    *int32            `json:"direct_vm_limit"`
-	EffectiveVmLimit int32             `json:"effective_vm_limit"`
-	VmCount          int32             `json:"vm_count"`
-	Node             *string           `json:"node"`
-	Vmid             *int32            `json:"vmid"`
-	GuestType        *string           `json:"guest_type"`
-	IsTemplate       *bool             `json:"is_template"`
-	Notes            *string           `json:"notes"`
-	CpuCount         *int32            `json:"cpu_count"`
-	MemoryMb         *int32            `json:"memory_mb"`
-	DiskGb           *float64          `json:"disk_gb"`
+	ID                uuid.UUID          `json:"id"`
+	ParentID          *uuid.UUID         `json:"parent_id"`
+	Kind              InventoryItemKind  `json:"kind"`
+	Name              string             `json:"name"`
+	Description       *string            `json:"description"`
+	ProxmoxPoolID     *string            `json:"proxmox_pool_id"`
+	OwnsProxmoxPool   bool               `json:"owns_proxmox_pool"`
+	DirectVmLimit     *int32             `json:"direct_vm_limit"`
+	EffectiveVmLimit  int32              `json:"effective_vm_limit"`
+	VmCount           int32              `json:"vm_count"`
+	Node              *string            `json:"node"`
+	Vmid              *int32             `json:"vmid"`
+	GuestType         *string            `json:"guest_type"`
+	IsTemplate        *bool              `json:"is_template"`
+	Notes             *string            `json:"notes"`
+	CpuCount          *int32             `json:"cpu_count"`
+	MemoryMb          *int32             `json:"memory_mb"`
+	DiskGb            *float64           `json:"disk_gb"`
+	UpstreamUuid      *uuid.UUID         `json:"upstream_uuid"`
+	ObservedPoolID    *string            `json:"observed_pool_id"`
+	ObservationStatus *string            `json:"observation_status"`
+	LastSeenAt        pgtype.Timestamptz `json:"last_seen_at"`
+	LastCheckedAt     pgtype.Timestamptz `json:"last_checked_at"`
 }
 
 func (q *Queries) GetAllInventoryItems(ctx context.Context) ([]GetAllInventoryItemsRow, error) {
@@ -132,6 +157,8 @@ func (q *Queries) GetAllInventoryItems(ctx context.Context) ([]GetAllInventoryIt
 			&i.Kind,
 			&i.Name,
 			&i.Description,
+			&i.ProxmoxPoolID,
+			&i.OwnsProxmoxPool,
 			&i.DirectVmLimit,
 			&i.EffectiveVmLimit,
 			&i.VmCount,
@@ -143,6 +170,11 @@ func (q *Queries) GetAllInventoryItems(ctx context.Context) ([]GetAllInventoryIt
 			&i.CpuCount,
 			&i.MemoryMb,
 			&i.DiskGb,
+			&i.UpstreamUuid,
+			&i.ObservedPoolID,
+			&i.ObservationStatus,
+			&i.LastSeenAt,
+			&i.LastCheckedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -152,6 +184,17 @@ func (q *Queries) GetAllInventoryItems(ctx context.Context) ([]GetAllInventoryIt
 		return nil, err
 	}
 	return items, nil
+}
+
+const getBoundFolderForPool = `-- name: GetBoundFolderForPool :one
+SELECT id FROM inventory_items WHERE kind = 'folder' AND proxmox_pool_id = $1
+`
+
+func (q *Queries) GetBoundFolderForPool(ctx context.Context, proxmoxPoolID *string) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, getBoundFolderForPool, proxmoxPoolID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
 }
 
 const getChildFolderByName = `-- name: GetChildFolderByName :one
@@ -174,8 +217,38 @@ func (q *Queries) GetChildFolderByName(ctx context.Context, arg GetChildFolderBy
 	return id, err
 }
 
+const getFolderPoolBinding = `-- name: GetFolderPoolBinding :one
+WITH RECURSIVE ancestors AS (
+    SELECT i.id, i.parent_id, i.name, i.proxmox_pool_id, 0 AS depth FROM inventory_items i WHERE i.id = $1 AND i.kind = 'folder'
+    UNION ALL
+    SELECT p.id, p.parent_id, p.name, p.proxmox_pool_id, a.depth + 1 FROM inventory_items p
+    JOIN ancestors a ON p.id = a.parent_id
+)
+SELECT a.proxmox_pool_id AS bound_pool_id,
+       COALESCE((SELECT b.proxmox_pool_id FROM ancestors b WHERE b.proxmox_pool_id IS NOT NULL ORDER BY b.depth LIMIT 1), '')::text AS effective_pool_id,
+       CASE WHEN a.proxmox_pool_id IS NOT NULL THEN a.proxmox_pool_id
+            WHEN a.parent_id IS NULL THEN ''
+            ELSE concat_ws('/', (SELECT b.proxmox_pool_id FROM ancestors b
+                                 WHERE b.depth > 0 AND b.proxmox_pool_id IS NOT NULL ORDER BY b.depth LIMIT 1), a.name)
+       END::text AS suggested_pool_id
+FROM ancestors a WHERE a.depth = 0
+`
+
+type GetFolderPoolBindingRow struct {
+	BoundPoolID     *string `json:"bound_pool_id"`
+	EffectivePoolID string  `json:"effective_pool_id"`
+	SuggestedPoolID string  `json:"suggested_pool_id"`
+}
+
+func (q *Queries) GetFolderPoolBinding(ctx context.Context, folderID uuid.UUID) (GetFolderPoolBindingRow, error) {
+	row := q.db.QueryRow(ctx, getFolderPoolBinding, folderID)
+	var i GetFolderPoolBindingRow
+	err := row.Scan(&i.BoundPoolID, &i.EffectivePoolID, &i.SuggestedPoolID)
+	return i, err
+}
+
 const getInventoryItemByID = `-- name: GetInventoryItemByID :one
-SELECT ii.id, ii.parent_id, ii.kind, ii.name, ii.description, ii.inherit_permissions,
+SELECT ii.id, ii.parent_id, ii.kind, ii.name, ii.description, ii.proxmox_pool_id, ii.owns_proxmox_pool, ii.inherit_permissions,
        ii.vm_limit AS direct_vm_limit,
        (CASE
          WHEN ii.kind = 'folder' THEN COALESCE(inventory_folder_effective_vm_limit(ii.id), 0)
@@ -185,30 +258,35 @@ SELECT ii.id, ii.parent_id, ii.kind, ii.name, ii.description, ii.inherit_permiss
          WHEN ii.kind = 'folder' THEN inventory_folder_vm_count(ii.id, NULL)
          ELSE 0
        END)::INTEGER AS vm_count,
-       pv.node, pv.vmid, pv.guest_type, pv.is_template, pv.notes, pv.cpu_count, pv.memory_mb, pv.disk_gb
+       pv.node, pv.vmid, pv.guest_type, pv.is_template, pv.notes, pv.cpu_count, pv.memory_mb, pv.observation_status, pv.last_seen_at, pv.observed_pool_id, pv.disk_gb
 FROM inventory_items ii
 LEFT JOIN proxmox_vms pv ON pv.inventory_item_id = ii.id
 WHERE ii.id = $1
 `
 
 type GetInventoryItemByIDRow struct {
-	ID                 uuid.UUID         `json:"id"`
-	ParentID           *uuid.UUID        `json:"parent_id"`
-	Kind               InventoryItemKind `json:"kind"`
-	Name               string            `json:"name"`
-	Description        *string           `json:"description"`
-	InheritPermissions bool              `json:"inherit_permissions"`
-	DirectVmLimit      *int32            `json:"direct_vm_limit"`
-	EffectiveVmLimit   int32             `json:"effective_vm_limit"`
-	VmCount            int32             `json:"vm_count"`
-	Node               *string           `json:"node"`
-	Vmid               *int32            `json:"vmid"`
-	GuestType          *string           `json:"guest_type"`
-	IsTemplate         *bool             `json:"is_template"`
-	Notes              *string           `json:"notes"`
-	CpuCount           *int32            `json:"cpu_count"`
-	MemoryMb           *int32            `json:"memory_mb"`
-	DiskGb             *float64          `json:"disk_gb"`
+	ID                 uuid.UUID          `json:"id"`
+	ParentID           *uuid.UUID         `json:"parent_id"`
+	Kind               InventoryItemKind  `json:"kind"`
+	Name               string             `json:"name"`
+	Description        *string            `json:"description"`
+	ProxmoxPoolID      *string            `json:"proxmox_pool_id"`
+	OwnsProxmoxPool    bool               `json:"owns_proxmox_pool"`
+	InheritPermissions bool               `json:"inherit_permissions"`
+	DirectVmLimit      *int32             `json:"direct_vm_limit"`
+	EffectiveVmLimit   int32              `json:"effective_vm_limit"`
+	VmCount            int32              `json:"vm_count"`
+	Node               *string            `json:"node"`
+	Vmid               *int32             `json:"vmid"`
+	GuestType          *string            `json:"guest_type"`
+	IsTemplate         *bool              `json:"is_template"`
+	Notes              *string            `json:"notes"`
+	CpuCount           *int32             `json:"cpu_count"`
+	MemoryMb           *int32             `json:"memory_mb"`
+	ObservationStatus  *string            `json:"observation_status"`
+	LastSeenAt         pgtype.Timestamptz `json:"last_seen_at"`
+	ObservedPoolID     *string            `json:"observed_pool_id"`
+	DiskGb             *float64           `json:"disk_gb"`
 }
 
 func (q *Queries) GetInventoryItemByID(ctx context.Context, id uuid.UUID) (GetInventoryItemByIDRow, error) {
@@ -220,6 +298,8 @@ func (q *Queries) GetInventoryItemByID(ctx context.Context, id uuid.UUID) (GetIn
 		&i.Kind,
 		&i.Name,
 		&i.Description,
+		&i.ProxmoxPoolID,
+		&i.OwnsProxmoxPool,
 		&i.InheritPermissions,
 		&i.DirectVmLimit,
 		&i.EffectiveVmLimit,
@@ -231,6 +311,9 @@ func (q *Queries) GetInventoryItemByID(ctx context.Context, id uuid.UUID) (GetIn
 		&i.Notes,
 		&i.CpuCount,
 		&i.MemoryMb,
+		&i.ObservationStatus,
+		&i.LastSeenAt,
+		&i.ObservedPoolID,
 		&i.DiskGb,
 	)
 	return i, err
@@ -328,22 +411,25 @@ SELECT inventory_item_id,
        notes,
        cpu_count,
        memory_mb,
-       disk_gb
+       disk_gb,
+       observation_status, observed_pool_id
 FROM proxmox_vms
 WHERE inventory_item_id = $1
 `
 
 type GetProxmoxVMByInventoryItemIDRow struct {
-	InventoryItemID uuid.UUID `json:"inventory_item_id"`
-	Node            string    `json:"node"`
-	Vmid            int32     `json:"vmid"`
-	GuestType       string    `json:"guest_type"`
-	UpstreamUuid    uuid.UUID `json:"upstream_uuid"`
-	IsTemplate      bool      `json:"is_template"`
-	Notes           *string   `json:"notes"`
-	CpuCount        *int32    `json:"cpu_count"`
-	MemoryMb        *int32    `json:"memory_mb"`
-	DiskGb          *float64  `json:"disk_gb"`
+	InventoryItemID   uuid.UUID `json:"inventory_item_id"`
+	Node              string    `json:"node"`
+	Vmid              int32     `json:"vmid"`
+	GuestType         string    `json:"guest_type"`
+	UpstreamUuid      uuid.UUID `json:"upstream_uuid"`
+	IsTemplate        bool      `json:"is_template"`
+	Notes             *string   `json:"notes"`
+	CpuCount          *int32    `json:"cpu_count"`
+	MemoryMb          *int32    `json:"memory_mb"`
+	DiskGb            *float64  `json:"disk_gb"`
+	ObservationStatus string    `json:"observation_status"`
+	ObservedPoolID    string    `json:"observed_pool_id"`
 }
 
 func (q *Queries) GetProxmoxVMByInventoryItemID(ctx context.Context, inventoryItemID uuid.UUID) (GetProxmoxVMByInventoryItemIDRow, error) {
@@ -360,6 +446,8 @@ func (q *Queries) GetProxmoxVMByInventoryItemID(ctx context.Context, inventoryIt
 		&i.CpuCount,
 		&i.MemoryMb,
 		&i.DiskGb,
+		&i.ObservationStatus,
+		&i.ObservedPoolID,
 	)
 	return i, err
 }
@@ -374,23 +462,26 @@ SELECT inventory_item_id,
        notes,
        cpu_count,
        memory_mb,
-       disk_gb
+       disk_gb,
+       observation_status, observed_pool_id
 FROM proxmox_vms
 WHERE inventory_item_id = $1
 FOR UPDATE
 `
 
 type GetProxmoxVMByInventoryItemIDForUpdateRow struct {
-	InventoryItemID uuid.UUID `json:"inventory_item_id"`
-	Node            string    `json:"node"`
-	Vmid            int32     `json:"vmid"`
-	GuestType       string    `json:"guest_type"`
-	UpstreamUuid    uuid.UUID `json:"upstream_uuid"`
-	IsTemplate      bool      `json:"is_template"`
-	Notes           *string   `json:"notes"`
-	CpuCount        *int32    `json:"cpu_count"`
-	MemoryMb        *int32    `json:"memory_mb"`
-	DiskGb          *float64  `json:"disk_gb"`
+	InventoryItemID   uuid.UUID `json:"inventory_item_id"`
+	Node              string    `json:"node"`
+	Vmid              int32     `json:"vmid"`
+	GuestType         string    `json:"guest_type"`
+	UpstreamUuid      uuid.UUID `json:"upstream_uuid"`
+	IsTemplate        bool      `json:"is_template"`
+	Notes             *string   `json:"notes"`
+	CpuCount          *int32    `json:"cpu_count"`
+	MemoryMb          *int32    `json:"memory_mb"`
+	DiskGb            *float64  `json:"disk_gb"`
+	ObservationStatus string    `json:"observation_status"`
+	ObservedPoolID    string    `json:"observed_pool_id"`
 }
 
 func (q *Queries) GetProxmoxVMByInventoryItemIDForUpdate(ctx context.Context, inventoryItemID uuid.UUID) (GetProxmoxVMByInventoryItemIDForUpdateRow, error) {
@@ -407,6 +498,8 @@ func (q *Queries) GetProxmoxVMByInventoryItemIDForUpdate(ctx context.Context, in
 		&i.CpuCount,
 		&i.MemoryMb,
 		&i.DiskGb,
+		&i.ObservationStatus,
+		&i.ObservedPoolID,
 	)
 	return i, err
 }
@@ -463,6 +556,17 @@ func (q *Queries) GetProxmoxVMByNodeVMID(ctx context.Context, arg GetProxmoxVMBy
 	return i, err
 }
 
+const hasGuestProvisioningOperation = `-- name: HasGuestProvisioningOperation :one
+SELECT EXISTS (SELECT 1 FROM pod_operation_vms WHERE vmid = $1)
+`
+
+func (q *Queries) HasGuestProvisioningOperation(ctx context.Context, vmid int32) (bool, error) {
+	row := q.db.QueryRow(ctx, hasGuestProvisioningOperation, vmid)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const insertProxmoxVM = `-- name: InsertProxmoxVM :exec
 INSERT INTO proxmox_vms (inventory_item_id, node, vmid, guest_type, upstream_uuid, is_template, cpu_count, memory_mb, disk_gb)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
@@ -493,6 +597,35 @@ func (q *Queries) InsertProxmoxVM(ctx context.Context, arg InsertProxmoxVMParams
 		arg.DiskGb,
 	)
 	return err
+}
+
+const listGuestObservationReferences = `-- name: ListGuestObservationReferences :many
+SELECT 'pod network assignment'::text AS reason FROM pod_dev_vm_network_assignments
+WHERE pod_dev_vm_network_assignments.inventory_item_id = $1
+UNION SELECT 'network allocation'::text FROM pod_network_allocations WHERE pod_network_allocations.inventory_item_id = $1
+UNION SELECT 'pod clone member'::text FROM cloned_pod_vms WHERE cloned_pod_vms.inventory_item_id = $1
+UNION SELECT 'direct ACL'::text FROM inventory_acl_entries WHERE inventory_acl_entries.inventory_item_id = $1
+UNION SELECT 'VM operation in progress'::text FROM vm_action_claims WHERE vm_action_claims.inventory_item_id = $1
+`
+
+func (q *Queries) ListGuestObservationReferences(ctx context.Context, inventoryItemID uuid.UUID) ([]string, error) {
+	rows, err := q.db.Query(ctx, listGuestObservationReferences, inventoryItemID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var reason string
+		if err := rows.Scan(&reason); err != nil {
+			return nil, err
+		}
+		items = append(items, reason)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listInventoryDeletionBlockersInSubtree = `-- name: ListInventoryDeletionBlockersInSubtree :many
@@ -630,9 +763,33 @@ func (q *Queries) ListInventoryDeletionBlockersInSubtreeExceptPublishedPod(ctx c
 	return items, nil
 }
 
+const listProvisioningGuestIDs = `-- name: ListProvisioningGuestIDs :many
+SELECT DISTINCT vmid FROM pod_operation_vms
+`
+
+func (q *Queries) ListProvisioningGuestIDs(ctx context.Context) ([]int32, error) {
+	rows, err := q.db.Query(ctx, listProvisioningGuestIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int32
+	for rows.Next() {
+		var vmid int32
+		if err := rows.Scan(&vmid); err != nil {
+			return nil, err
+		}
+		items = append(items, vmid)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listReservedProxmoxVMIDs = `-- name: ListReservedProxmoxVMIDs :many
-SELECT DISTINCT vmid
-FROM proxmox_vms
+SELECT vmid FROM proxmox_vms
+UNION SELECT vmid FROM pod_operation_vms
 ORDER BY vmid
 `
 
@@ -656,6 +813,56 @@ func (q *Queries) ListReservedProxmoxVMIDs(ctx context.Context) ([]int32, error)
 	return items, nil
 }
 
+const listVMObservationsByVMID = `-- name: ListVMObservationsByVMID :many
+SELECT inventory_item_id, node, vmid, guest_type, upstream_uuid, observed_pool_id, observation_status, last_seen_at, last_checked_at, is_template, notes, cpu_count, memory_mb, disk_gb, created_at, updated_at FROM proxmox_vms WHERE vmid = $1 FOR UPDATE
+`
+
+func (q *Queries) ListVMObservationsByVMID(ctx context.Context, vmid int32) ([]ProxmoxVms, error) {
+	rows, err := q.db.Query(ctx, listVMObservationsByVMID, vmid)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ProxmoxVms
+	for rows.Next() {
+		var i ProxmoxVms
+		if err := rows.Scan(
+			&i.InventoryItemID,
+			&i.Node,
+			&i.Vmid,
+			&i.GuestType,
+			&i.UpstreamUuid,
+			&i.ObservedPoolID,
+			&i.ObservationStatus,
+			&i.LastSeenAt,
+			&i.LastCheckedAt,
+			&i.IsTemplate,
+			&i.Notes,
+			&i.CpuCount,
+			&i.MemoryMb,
+			&i.DiskGb,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockGuestObservation = `-- name: LockGuestObservation :exec
+SELECT pg_advisory_xact_lock(1368368975, $1::integer)
+`
+
+func (q *Queries) LockGuestObservation(ctx context.Context, vmid int32) error {
+	_, err := q.db.Exec(ctx, lockGuestObservation, vmid)
+	return err
+}
+
 const normalizeInventoryItemInheritance = `-- name: NormalizeInventoryItemInheritance :execrows
 UPDATE inventory_items
 SET inherit_permissions = true
@@ -668,6 +875,96 @@ func (q *Queries) NormalizeInventoryItemInheritance(ctx context.Context) (int64,
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const recordGuestObservationStatus = `-- name: RecordGuestObservationStatus :execrows
+UPDATE proxmox_vms SET observation_status = $1,
+    last_checked_at = $2::timestamptz
+WHERE inventory_item_id = $3
+  AND node = $4 AND vmid = $5
+  AND (last_checked_at IS NULL OR last_checked_at <= $2::timestamptz)
+`
+
+type RecordGuestObservationStatusParams struct {
+	Status    string             `json:"status"`
+	CheckedAt pgtype.Timestamptz `json:"checked_at"`
+	ItemID    uuid.UUID          `json:"item_id"`
+	Node      string             `json:"node"`
+	Vmid      int32              `json:"vmid"`
+}
+
+func (q *Queries) RecordGuestObservationStatus(ctx context.Context, arg RecordGuestObservationStatusParams) (int64, error) {
+	result, err := q.db.Exec(ctx, recordGuestObservationStatus,
+		arg.Status,
+		arg.CheckedAt,
+		arg.ItemID,
+		arg.Node,
+		arg.Vmid,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const recordPresentGuest = `-- name: RecordPresentGuest :exec
+UPDATE proxmox_vms
+SET observed_pool_id = $1,
+    observation_status = 'present',
+    last_checked_at = $2::timestamptz,
+    last_seen_at = $2::timestamptz
+WHERE inventory_item_id = $3
+`
+
+type RecordPresentGuestParams struct {
+	PoolID     string             `json:"pool_id"`
+	ObservedAt pgtype.Timestamptz `json:"observed_at"`
+	ItemID     uuid.UUID          `json:"item_id"`
+}
+
+func (q *Queries) RecordPresentGuest(ctx context.Context, arg RecordPresentGuestParams) error {
+	_, err := q.db.Exec(ctx, recordPresentGuest, arg.PoolID, arg.ObservedAt, arg.ItemID)
+	return err
+}
+
+const setFolderPoolBinding = `-- name: SetFolderPoolBinding :one
+UPDATE inventory_items
+SET proxmox_pool_id = $1,
+    owns_proxmox_pool = $2::boolean OR (proxmox_pool_id IS NOT DISTINCT FROM $1 AND owns_proxmox_pool)
+WHERE id = $3 AND kind = 'folder'
+RETURNING id
+`
+
+type SetFolderPoolBindingParams struct {
+	PoolID      *string   `json:"pool_id"`
+	CreatedPool bool      `json:"created_pool"`
+	FolderID    uuid.UUID `json:"folder_id"`
+}
+
+func (q *Queries) SetFolderPoolBinding(ctx context.Context, arg SetFolderPoolBindingParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, setFolderPoolBinding, arg.PoolID, arg.CreatedPool, arg.FolderID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const touchPresentGuests = `-- name: TouchPresentGuests :exec
+UPDATE proxmox_vms
+SET last_checked_at = $1::timestamptz,
+    last_seen_at = $1::timestamptz
+WHERE inventory_item_id = ANY($2::uuid[])
+  AND observation_status = 'present'
+  AND (last_checked_at IS NULL OR last_checked_at <= $1::timestamptz)
+`
+
+type TouchPresentGuestsParams struct {
+	ObservedAt pgtype.Timestamptz `json:"observed_at"`
+	ItemIds    []uuid.UUID        `json:"item_ids"`
+}
+
+func (q *Queries) TouchPresentGuests(ctx context.Context, arg TouchPresentGuestsParams) error {
+	_, err := q.db.Exec(ctx, touchPresentGuests, arg.ObservedAt, arg.ItemIds)
+	return err
 }
 
 const updateInventoryFolderDescription = `-- name: UpdateInventoryFolderDescription :exec
@@ -808,58 +1105,6 @@ func (q *Queries) UpdateProxmoxVM(ctx context.Context, arg UpdateProxmoxVMParams
 		arg.MemoryMb,
 		arg.DiskGb,
 	)
-	return err
-}
-
-const updateProxmoxVMHardwareSummaryByItemID = `-- name: UpdateProxmoxVMHardwareSummaryByItemID :exec
-UPDATE proxmox_vms
-SET cpu_count = $1,
-    memory_mb = $2,
-    disk_gb = $3
-WHERE inventory_item_id = $4
-`
-
-type UpdateProxmoxVMHardwareSummaryByItemIDParams struct {
-	CpuCount        *int32    `json:"cpu_count"`
-	MemoryMb        *int32    `json:"memory_mb"`
-	DiskGb          *float64  `json:"disk_gb"`
-	InventoryItemID uuid.UUID `json:"inventory_item_id"`
-}
-
-func (q *Queries) UpdateProxmoxVMHardwareSummaryByItemID(ctx context.Context, arg UpdateProxmoxVMHardwareSummaryByItemIDParams) error {
-	_, err := q.db.Exec(ctx, updateProxmoxVMHardwareSummaryByItemID,
-		arg.CpuCount,
-		arg.MemoryMb,
-		arg.DiskGb,
-		arg.InventoryItemID,
-	)
-	return err
-}
-
-const updateProxmoxVMIsTemplateByItemID = `-- name: UpdateProxmoxVMIsTemplateByItemID :exec
-UPDATE proxmox_vms
-SET is_template = true
-WHERE inventory_item_id = $1
-`
-
-func (q *Queries) UpdateProxmoxVMIsTemplateByItemID(ctx context.Context, inventoryItemID uuid.UUID) error {
-	_, err := q.db.Exec(ctx, updateProxmoxVMIsTemplateByItemID, inventoryItemID)
-	return err
-}
-
-const updateProxmoxVMNode = `-- name: UpdateProxmoxVMNode :exec
-UPDATE proxmox_vms
-SET node = $2
-WHERE inventory_item_id = $1
-`
-
-type UpdateProxmoxVMNodeParams struct {
-	InventoryItemID uuid.UUID `json:"inventory_item_id"`
-	Node            string    `json:"node"`
-}
-
-func (q *Queries) UpdateProxmoxVMNode(ctx context.Context, arg UpdateProxmoxVMNodeParams) error {
-	_, err := q.db.Exec(ctx, updateProxmoxVMNode, arg.InventoryItemID, arg.Node)
 	return err
 }
 

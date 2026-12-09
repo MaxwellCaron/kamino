@@ -10,6 +10,9 @@ const { mockInventoryTreeQueryFn } = vi.hoisted(() => ({
 
 vi.mock("@tanstack/react-router", () => ({
   getRouteApi: () => ({
+    useRouteContext: () => ({
+      user: { management_permissions: { grants: [] } },
+    }),
     useParams: () => ({ itemId: "folder-1" }),
   }),
   notFound: () => {

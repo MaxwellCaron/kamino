@@ -370,6 +370,9 @@ func (h *PodsHandler) recordClonedPodDetails(
 		}
 	}
 
+	if err := q.EndPodOperation(ctx, podOperationID(ctx)); err != nil {
+		return checkpointError(err)
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return &httpx.RequestError{
 			Status:      http.StatusInternalServerError,

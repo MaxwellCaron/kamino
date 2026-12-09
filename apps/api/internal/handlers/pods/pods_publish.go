@@ -3,7 +3,6 @@ package pods
 import (
 	"context"
 	"errors"
-	"log"
 	"net/http"
 	"strings"
 
@@ -340,7 +339,16 @@ func (h *PodsHandler) DeletePublished(c *gin.Context) {
 		return
 	}
 
-	// Holding the row's FOR UPDATE lock across Proxmox cleanup blocks a concurrent clone insert's FK check.
+	// Clone admission takes this same row lock before recording its scope.
+	busy, err := q.PublicationHasPendingClones(ctx, pod.ID)
+	if err != nil {
+		httpx.WriteRequestError(c, checkpointError(err))
+		return
+	}
+	if busy {
+		httpx.WriteConflict(c, "Review or finish the active clone before deleting this publication")
+		return
+	}
 	plan, err := h.Service.BuildPublishedPodFolderDeletionPlan(ctx, tx, pod.SourceFolderID, pod.ID)
 	if err != nil {
 		inventoryview.WriteInventoryError(c, err)
@@ -352,48 +360,34 @@ func (h *PodsHandler) DeletePublished(c *gin.Context) {
 		return
 	}
 
-	var metadataErr error
-	cbs := inventoryops.FolderResourceDeletionCallbacks{
-		PreparePlan: inventoryops.ProxmoxFolderDeletionPlanPreparer(h.PX, h.Service),
-		DeleteVM:    inventoryops.ProxmoxFolderResourceDeleteVM(h.PX),
-		DeletePools: h.PX.DeletePools,
-		DeleteMetadata: func(ctx context.Context) error {
-			err := deletePublishedPodMetadata(
-				ctx,
-				func(ctx context.Context) (int64, error) { return q.DeletePublishedPod(ctx, pod.ID) },
-				func(ctx context.Context) error { return q.DeleteInventoryItem(ctx, pod.SourceFolderID) },
-			)
-			metadataErr = err
-			return err
-		},
-	}
-
-	if err := inventoryops.RunFolderResourceDeletion(ctx, plan, h.vmOperationConcurrencyLimit(), cbs); err != nil {
-		if metadataErr != nil {
-			if errors.Is(metadataErr, pgx.ErrNoRows) {
-				c.JSON(http.StatusNotFound, gin.H{"error": "pod not found"})
-				return
-			}
-			if publishedPodDeleteHasCloneConflict(metadataErr) {
-				log.Printf("delete published pod invariant drift for %s: %v", podID, metadataErr)
-				httpx.WriteConflict(c, publishedPodDeleteBlockedMessage)
-				return
-			}
-			httpx.WriteLoggedError(c, http.StatusInternalServerError, "failed to delete published pod", "delete published pod metadata", metadataErr)
-			return
-		}
-		httpx.LogRequestError(c, "delete published pod resources", err)
-		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
+	ctx, reqErr := beginPodOperation(ctx, q, "Delete publication", "publish/"+pod.SourceFolderID.String(), &pod.SourceFolderID)
+	if reqErr != nil {
+		httpx.WriteRequestError(c, reqErr)
 		return
 	}
-
+	if err := h.recordDeletionPlan(ctx, q, plan); err != nil {
+		httpx.WriteRequestError(c, checkpointError(err))
+		return
+	}
 	if err := tx.Commit(ctx); err != nil {
-		if publishedPodDeleteHasCloneConflict(err) {
-			log.Printf("delete published pod commit invariant drift for %s: %v", podID, err)
-			httpx.WriteConflict(c, publishedPodDeleteBlockedMessage)
-			return
-		}
-		httpx.WriteLoggedError(c, http.StatusInternalServerError, "failed to delete published pod", "commit published pod delete tx", err)
+		httpx.WriteRequestError(c, checkpointError(err))
+		return
+	}
+	defer h.reviewUnfinishedPodOperation(ctx)
+
+	cbs := inventoryops.ProxmoxFolderResourceDeletionCallbacks(h.PX, func(ctx context.Context) error {
+		return pgx.BeginFunc(ctx, h.DB, func(tx pgx.Tx) error {
+			q := database.New(tx)
+			if err := deletePublishedPodMetadata(ctx, func(ctx context.Context) (int64, error) { return q.DeletePublishedPod(ctx, pod.ID) },
+				func(ctx context.Context) error { return q.DeleteInventoryItem(ctx, pod.SourceFolderID) }); err != nil {
+				return err
+			}
+			return q.EndPodOperation(ctx, podOperationID(ctx))
+		})
+	})
+	cbs.DeleteVM = h.deleteJournaledFolderVM
+	if err := inventoryops.RunFolderResourceDeletion(ctx, plan, h.vmOperationConcurrencyLimit(), cbs); err != nil {
+		httpx.WriteLoggedError(c, http.StatusBadGateway, "Deletion incomplete. Review the pod operation before retrying.", "delete published pod", err)
 		return
 	}
 
@@ -442,6 +436,11 @@ func (h *PodsHandler) savePublishedPod(
 		}
 	}
 
+	ctx, journalErr := h.beginPodOperation(ctx, "Publish pod", "publish/"+normalized.SourceFolderID.String(), &normalized.SourceFolderID)
+	if journalErr != nil {
+		return publishedPodResponse{}, journalErr
+	}
+	defer h.reviewUnfinishedPodOperation(ctx)
 	replacedTemplateIDs := []uuid.UUID{}
 	createdTemplateIDs := []uuid.UUID{}
 	if exists && existingRow.SourceFolderID == normalized.SourceFolderID {
@@ -478,7 +477,7 @@ func (h *PodsHandler) savePublishedPod(
 	cleanupCreatedTemplates := true
 	defer func() {
 		if cleanupCreatedTemplates {
-			h.cleanupPublishedPodTemplates(createdTemplateIDs)
+			h.cleanupPublishedPodTemplates(ctx, createdTemplateIDs)
 		}
 	}()
 
@@ -566,6 +565,9 @@ func (h *PodsHandler) savePublishedPod(
 		}
 	}
 
+	if e := h.completePodOperation(ctx); e != nil {
+		return publishedPodResponse{}, e
+	}
 	row, err := reloadQ.GetPublishedPodByID(ctx, normalized.ID)
 	if err != nil {
 		return publishedPodResponse{}, &httpx.RequestError{

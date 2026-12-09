@@ -159,11 +159,5 @@ func (h *PodsHandler) applyCloneHardware(
 		return err
 	}
 
-	return h.Service.UpdateInventoryVMHardwareSummary(
-		ctx,
-		itemID,
-		int32(config.Sockets*config.Cores),
-		int32(config.Memory*1024),
-		float64(config.DiskSize),
-	)
+	return h.Importer.RefreshVM(ctx, itemID)
 }

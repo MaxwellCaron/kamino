@@ -16,10 +16,10 @@ import (
 	"github.com/MaxwellCaron/kamino/internal/vmactions"
 	"github.com/MaxwellCaron/kamino/internal/vmidalloc"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 type clonedVM struct {
+	ExpectedUUID    uuid.UUID
 	SourceItemID    uuid.UUID
 	InventoryItemID uuid.UUID
 	TargetNode      string
@@ -29,6 +29,7 @@ type clonedVM struct {
 
 // cloneVMOptions holds concurrency/cleanup hooks; exactly one of batch or requestedVMID must be set.
 type cloneVMOptions struct {
+	expectedUUID  uuid.UUID
 	batch         *vmidalloc.Batch
 	requestedVMID *int
 	onStarted     func(clonedVM)
@@ -118,6 +119,7 @@ func (h *PodsHandler) cloneVerifiedVMIntoFolder(
 	}
 	defer release()
 
+	opts.expectedUUID = uuid.New()
 	started, reqErr := h.startAndWaitForVMClone(
 		ctx, source, sourceItemID, targetNode, name, full, opts,
 	)
@@ -125,7 +127,7 @@ func (h *PodsHandler) cloneVerifiedVMIntoFolder(
 		return clonedVM{}, reqErr
 	}
 	newID := started.VMID
-	if err := h.PX.SetVMUpstreamUUID(ctx, targetNode, newID, uuid.New()); err != nil {
+	if err := h.PX.SetVMUpstreamUUID(ctx, targetNode, newID, opts.expectedUUID); err != nil {
 		return clonedVM{}, &httpx.RequestError{
 			Status:      http.StatusBadGateway,
 			UserMessage: "failed to assign clone identity",
@@ -133,7 +135,7 @@ func (h *PodsHandler) cloneVerifiedVMIntoFolder(
 			Err:         err,
 		}
 	}
-	if err := h.PX.SyncVMPoolMembership(ctx, targetNode, newID, placement.PoolID, placement.Path); err != nil {
+	if err := h.PX.SyncVMPoolMembership(ctx, targetNode, newID, placement.PoolID); err != nil {
 		return clonedVM{}, &httpx.RequestError{
 			Status:      http.StatusBadGateway,
 			UserMessage: "failed to sync VM pool membership",
@@ -142,7 +144,7 @@ func (h *PodsHandler) cloneVerifiedVMIntoFolder(
 		}
 	}
 
-	clonedItemID, err := h.Importer.SyncVM(ctx, placement.FolderID, targetNode, newID, proxmox.GuestQEMU)
+	clonedItemID, err := h.Importer.SyncVM(ctx, placement.FolderID, targetNode, newID, proxmox.GuestQEMU, opts.expectedUUID)
 	if err != nil {
 		return clonedVM{}, &httpx.RequestError{
 			Status:      http.StatusInternalServerError,
@@ -152,7 +154,13 @@ func (h *PodsHandler) cloneVerifiedVMIntoFolder(
 		}
 	}
 
+	if err := database.New(h.DB).RecordPodOperationInventory(ctx, database.RecordPodOperationInventoryParams{
+		OperationID: podOperationID(ctx), Vmid: int32(newID), InventoryItemID: &clonedItemID,
+	}); err != nil {
+		return clonedVM{}, checkpointError(err)
+	}
 	clone := clonedVM{
+		ExpectedUUID:    opts.expectedUUID,
 		SourceItemID:    sourceItemID,
 		InventoryItemID: clonedItemID,
 		TargetNode:      targetNode,
@@ -183,21 +191,24 @@ func (h *PodsHandler) startAndWaitForVMClone(
 		}
 
 		started := clonedVM{
+			ExpectedUUID: opts.expectedUUID,
 			SourceItemID: sourceItemID,
 			TargetNode:   targetNode,
 			VMID:         newID,
 			CloneTask:    task,
 		}
-		if opts.onStarted != nil {
-			opts.onStarted(started)
-		}
-
 		err := h.PX.WaitForTask(ctx, task.Node, task.UPID)
 		if err == nil {
+			if opts.onStarted != nil {
+				opts.onStarted(started)
+			}
 			return started, nil
 		}
-		if opts.batch != nil && proxmox.IsVMIDCreateConflict(err) {
+		if opts.batch != nil && !errors.Is(err, proxmox.ErrOutcomeUnconfirmed) && proxmox.IsVMIDCreateConflict(err) {
 			opts.batch.Quarantine(newID)
+			if e := database.New(h.DB).DeletePodOperationVM(context.WithoutCancel(ctx), database.DeletePodOperationVMParams{OperationID: podOperationID(ctx), Vmid: int32(newID)}); e != nil {
+				return clonedVM{}, checkpointError(e)
+			}
 			if conflictRetries < cloneTaskVMIDConflictRetryLimit {
 				conflictRetries++
 				log.Printf(
@@ -230,9 +241,25 @@ func (h *PodsHandler) startVMClone(
 ) (proxmox.CloneTask, int, *httpx.RequestError) {
 	startClone := func(task *proxmox.CloneTask) func(vmid int) error {
 		return func(vmid int) error {
+			q := database.New(h.DB)
+			operationID := podOperationID(ctx)
+			if err := q.RecordPodOperationVM(ctx, database.RecordPodOperationVMParams{
+				OperationID: operationID, ExpectedUuid: opts.expectedUUID, SourceItemID: source.ItemID,
+				Action: "clone", GuestType: string(proxmox.GuestQEMU), Node: targetNode, Vmid: int32(vmid), Name: name,
+			}); err != nil {
+				return err
+			}
 			var cloneErr error
 			*task, cloneErr = h.PX.StartCloneVM(ctx, source.Node, source.VMID, vmid, name, full, targetNode)
-			return cloneErr
+			if proxmox.IsVMIDCreateConflict(cloneErr) {
+				if err := q.DeletePodOperationVM(context.WithoutCancel(ctx), database.DeletePodOperationVMParams{OperationID: operationID, Vmid: int32(vmid)}); err != nil {
+					return err
+				}
+			}
+			if cloneErr != nil {
+				return cloneErr
+			}
+			return q.RecordPodOperationTask(context.WithoutCancel(ctx), database.RecordPodOperationTaskParams{OperationID: operationID, Vmid: int32(vmid), TaskKind: "Clone", TaskNode: task.Node, TaskUpid: task.UPID})
 		}
 	}
 
@@ -300,6 +327,7 @@ func (h *PodsHandler) convertCloneToTemplate(ctx context.Context, clone clonedVM
 	}
 	defer release()
 
+	ctx = h.withPodVMTask(ctx, int32(clone.VMID), "Convert template")
 	if err := h.PX.ConvertToTemplate(ctx, clone.TargetNode, clone.VMID); err != nil {
 		return &httpx.RequestError{
 			Status:      http.StatusBadGateway,
@@ -309,7 +337,7 @@ func (h *PodsHandler) convertCloneToTemplate(ctx context.Context, clone clonedVM
 		}
 	}
 
-	if err := h.Service.UpdateInventoryVMIsTemplate(ctx, clone.InventoryItemID); err != nil {
+	if err := h.Importer.RefreshVM(ctx, clone.InventoryItemID); err != nil {
 		return &httpx.RequestError{
 			Status:      http.StatusInternalServerError,
 			UserMessage: "Pod VM clone converted in Proxmox but failed to update inventory metadata",
@@ -323,12 +351,12 @@ func (h *PodsHandler) convertCloneToTemplate(ctx context.Context, clone clonedVM
 	return nil
 }
 
-func (h *PodsHandler) cleanupPublishedPodTemplates(templateItemIDs []uuid.UUID) {
+func (h *PodsHandler) cleanupPublishedPodTemplates(parent context.Context, templateItemIDs []uuid.UUID) {
 	if len(templateItemIDs) == 0 {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 60*time.Second)
 	defer cancel()
 
 	if reqErr := h.deletePublishedPodTemplates(ctx, templateItemIDs); reqErr != nil {
@@ -337,26 +365,12 @@ func (h *PodsHandler) cleanupPublishedPodTemplates(templateItemIDs []uuid.UUID) 
 }
 
 func (h *PodsHandler) deletePublishedPodTemplates(ctx context.Context, templateItemIDs []uuid.UUID) *httpx.RequestError {
-	q := database.New(h.DB)
 	for _, id := range templateItemIDs {
 		if id == uuid.Nil || id == h.RouterTemplateItemID {
 			continue
 		}
 
-		row, err := q.GetProxmoxVMByInventoryItemID(ctx, id)
-		if errors.Is(err, pgx.ErrNoRows) {
-			continue
-		}
-		if err != nil {
-			return &httpx.RequestError{
-				Status:      http.StatusInternalServerError,
-				UserMessage: "failed to load replaced Pod Template VM",
-				Operation:   "load replaced published Pod Template VM",
-				Err:         err,
-			}
-		}
-
-		if err := h.deleteClonedPodProxmoxVM(ctx, row.Node, int(row.Vmid)); err != nil {
+		if err := h.deletePodVMByInventory(ctx, id, "Published template"); err != nil {
 			return &httpx.RequestError{
 				Status:      http.StatusBadGateway,
 				UserMessage: "failed to delete replaced Pod Template VM",

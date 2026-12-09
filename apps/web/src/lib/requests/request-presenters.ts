@@ -31,16 +31,22 @@ const requestKindLabels: Record<string, string> = {
 const requestStatusLabels: Record<ApiRequestStatus, string> = {
   pending: "Pending",
   approved: "Approved",
+  executing: "Executing",
+  canceled: "Canceled",
   denied: "Denied",
   executed: "Executed",
+  outcome_unconfirmed: "Outcome unconfirmed",
   execution_failed: "Execution failed",
 }
 
 export const STATUS_ICONS: Record<ApiRequestStatus, IconSvgElement> = {
   pending: Clock01Icon,
   approved: Tick01Icon,
+  executing: PlayIcon,
+  canceled: StopIcon,
   denied: Cancel01Icon,
   executed: CheckmarkCircle01Icon,
+  outcome_unconfirmed: Clock01Icon,
   execution_failed: AlertCircleIcon,
 }
 
@@ -99,12 +105,17 @@ export function formatRequestStatus(status: ApiRequestStatus) {
 
 export function getRequestStatusClassName(status: ApiRequestStatus) {
   switch (status) {
+    case "executing":
+      return "border-primary bg-primary/10 text-primary"
+    case "canceled":
+      return "border-border bg-muted text-muted-foreground"
     case "executed":
       return "bg-emerald-600/10 border-emerald-600 text-emerald-600 dark:bg-emerald-400/10 dark:border-emerald-400/50 dark:text-emerald-400"
     case "denied":
       return "bg-red-600/10 border-red-600 text-red-600 dark:bg-red-400/10 dark:border-red-400/50 dark:text-red-400"
     case "execution_failed":
       return "bg-orange-600/10 border-orange-600 text-orange-600 dark:bg-orange-400/10 dark:border-orange-400/50 dark:text-orange-400"
+    case "outcome_unconfirmed":
     case "pending":
       return "bg-amber-600/10 border-amber-600 text-amber-600 dark:bg-amber-400/10 dark:border-amber-400/50 dark:text-amber-400"
     case "approved":

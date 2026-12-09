@@ -159,13 +159,14 @@ type VMIdentity struct {
 // VMConfigSummary contains the inventory metadata we can derive from a VM's
 // config endpoint without scanning cluster-wide resources.
 type VMConfigSummary struct {
-	Name         string
-	IsTemplate   bool
-	UpstreamUUID uuid.UUID
-	CPUCount     int32
-	MemoryMB     int32
-	DiskGB       *float64
-	Notes        string
+	HasContainerUID bool
+	Name            string
+	IsTemplate      bool
+	UpstreamUUID    uuid.UUID
+	CPUCount        int32
+	MemoryMB        int32
+	DiskGB          *float64
+	Notes           string
 }
 
 type GuestExecStatus struct {

@@ -1,8 +1,9 @@
 package proxmox
 
 import (
-	"github.com/google/uuid"
 	"testing"
+
+	"github.com/google/uuid"
 )
 
 func TestInventorySummaryDoesNotRequireEditableDisk(t *testing.T) {
@@ -37,5 +38,26 @@ func TestInventorySummaryDoesNotRequireEditableDisk(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestMissingGuestConfigMatchesExactProviderResponse(t *testing.T) {
+	for _, tc := range []struct {
+		status   int
+		body     string
+		expected bool
+	}{
+		{404, "not found", true},
+		{500, `{"data":null,"message":"Configuration file 'nodes/pve1/qemu-server/113.conf' does not exist\n"}`, true},
+		{500, "Configuration file 'nodes/pve2/qemu-server/113.conf' does not exist", false},
+		{500, "Configuration file 'nodes/pve1/qemu-server/112.conf' does not exist", false},
+		{500, "Configuration file 'nodes/pve1/lxc/113.conf' does not exist", false},
+		{500, "storage or node not found", false},
+		{403, "Configuration file 'nodes/pve1/qemu-server/113.conf' does not exist", false},
+	} {
+		err := unexpectedStatusErrorWithBody(tc.status, "/config", tc.body)
+		if got := IsMissingGuestConfig(err, GuestQEMU, "pve1", 113); got != tc.expected {
+			t.Errorf("status %d body %q: got %v", tc.status, tc.body, got)
+		}
 	}
 }

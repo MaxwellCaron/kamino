@@ -12,8 +12,8 @@ The shared base also installs two mandatory Kubernetes CronJobs that run every
 30 minutes. `kamino-principal-sync` performs the same full provider-to-database
 sync as the administrator-triggered principal sync. `kamino-proxmox-sync`
 performs the same Sync All operation as the Proxmox Sync admin page, applying
-all current additions and updates and removing stale inventory items when they
-have no deletion blockers. Both use the API image and the environment's
+observed resource changes and checking guest identity before updating inventory.
+Confirmed missing guests with local dependencies are retained for review. Both use the API image and the environment's
 existing `kamino-config` ConfigMap and `kamino-secrets` Secret. They run
 regardless of `PRINCIPAL_INITIAL_SYNC_ENABLED` and
 `PROXMOX_INITIAL_SYNC_ENABLED`; those settings only control the additional

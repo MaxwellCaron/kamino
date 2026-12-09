@@ -54,7 +54,11 @@ export function PodPage({
               <PodCloneCard
                 pod={pod}
                 clonedPod={clonedPod}
-                onReclone={() => setCloneDialogMode("reclone")}
+                onReclone={
+                  pod.templates_unavailable
+                    ? undefined
+                    : () => setCloneDialogMode("reclone")
+                }
                 onClonedPodChange={setClonedPod}
               />
             )}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/MaxwellCaron/kamino/database"
@@ -40,6 +41,12 @@ func principalCreatedAtParam(createdAt time.Time) pgtype.Timestamptz {
 func (s *Sync) Run(ctx context.Context) error {
 	log.Println("Starting Active Directory sync")
 
+	tx, err := principals.BeginSync(ctx, s.db)
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
 	groups, err := s.client.FetchGroups(ctx)
 	if err != nil {
 		return fmt.Errorf("fetching AD groups: %w", err)
@@ -49,12 +56,6 @@ func (s *Sync) Run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("fetching AD users: %w", err)
 	}
-
-	tx, err := s.db.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("begin tx: %w", err)
-	}
-	defer tx.Rollback(ctx)
 
 	q := database.New(tx)
 
@@ -73,74 +74,43 @@ func (s *Sync) Run(ctx context.Context) error {
 			PrincipalType: database.PrincipalTypeGroup,
 			ExternalID:    g.SID,
 			Name:          &g.Name,
+			Description:   g.Description,
+			Enabled:       true,
 			CreatedAt:     principalCreatedAtParam(g.CreatedAt),
 		})
 		if err != nil {
 			return fmt.Errorf("upserting group %q: %w", g.Name, err)
 		}
-		dnToID[g.DN] = id
+		dnToID[strings.ToLower(g.DN)] = id
 		groupIDs[id] = true
 		keptSIDs = append(keptSIDs, g.SID)
 	}
 
 	for _, u := range users {
-		normalizedFullName, err := principals.NormalizeFullName(u.FullName)
-		if err != nil {
-			return fmt.Errorf("normalizing full name for user %q: %w", u.Username, err)
-		}
-
 		id, err := q.UpsertSyncedPrincipal(ctx, database.UpsertSyncedPrincipalParams{
 			ProviderID:    providerID,
 			PrincipalType: database.PrincipalTypeUser,
 			ExternalID:    u.SID,
 			Name:          &u.Username,
+			FullName:      strings.TrimSpace(u.FullName),
+			Description:   u.Description,
+			Enabled:       u.Enabled,
 			CreatedAt:     principalCreatedAtParam(u.CreatedAt),
 		})
 		if err != nil {
 			return fmt.Errorf("upserting user %q: %w", u.Username, err)
 		}
 
-		var description *string
-		if u.Description != "" {
-			description = &u.Description
-		}
-		if err := q.UpdatePrincipalDescription(ctx, database.UpdatePrincipalDescriptionParams{
-			Description: description,
-			ID:          id,
-		}); err != nil {
-			return fmt.Errorf("updating user description %q: %w", u.Username, err)
-		}
-
-		var fullName *string
-		if normalizedFullName != "" {
-			fullName = &normalizedFullName
-		}
-		if err := q.UpdatePrincipalFullName(ctx, database.UpdatePrincipalFullNameParams{
-			FullName: fullName,
-			ID:       id,
-		}); err != nil {
-			return fmt.Errorf("updating user full name %q: %w", u.Username, err)
-		}
-
-		if err := q.UpdatePrincipalStatus(ctx, database.UpdatePrincipalStatusParams{
-			Status: &u.Enabled,
-			ID:     id,
-		}); err != nil {
-			return fmt.Errorf("updating user status %q: %w", u.Username, err)
-		}
-		dnToID[u.DN] = id
+		dnToID[strings.ToLower(u.DN)] = id
 		keptSIDs = append(keptSIDs, u.SID)
 	}
 
-	removed, err := q.DeleteStalePrincipals(ctx, database.DeleteStalePrincipalsParams{
+	removed, err := q.RetireMissingPrincipals(ctx, database.RetireMissingPrincipalsParams{
 		ProviderID:      providerID,
 		KeptExternalIds: keptSIDs,
 	})
 	if err != nil {
-		return fmt.Errorf("deleting stale principals: %w", err)
-	}
-	if removed > 0 {
-		log.Printf("Removed %d stale principals", removed)
+		return fmt.Errorf("retiring missing principals: %w", err)
 	}
 
 	if err := q.DeleteGroupMembershipsByProvider(ctx, providerID); err != nil {
@@ -149,12 +119,12 @@ func (s *Sync) Run(ctx context.Context) error {
 
 	groupEdges := make(map[uuid.UUID][]uuid.UUID)
 	for _, g := range groups {
-		groupID, ok := dnToID[g.DN]
+		groupID, ok := dnToID[strings.ToLower(g.DN)]
 		if !ok {
 			continue
 		}
 		for _, memberDN := range g.MemberDNs {
-			memberID, ok := dnToID[memberDN]
+			memberID, ok := dnToID[strings.ToLower(memberDN)]
 			if !ok {
 				// Member is outside the search base OU — skip
 				continue
@@ -182,6 +152,9 @@ func (s *Sync) Run(ctx context.Context) error {
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit tx: %w", err)
 	}
+	if removed > 0 {
+		log.Printf("Retired %d missing principals", removed)
+	}
 
 	log.Printf("AD sync complete: %d groups, %d users", len(groups), len(users))
 	return nil
@@ -208,7 +181,7 @@ func createsCycle(children map[uuid.UUID][]uuid.UUID, groupID, memberID uuid.UUI
 }
 
 func ensureProvider(ctx context.Context, q *database.Queries) (uuid.UUID, error) {
-	id, err := q.GetPrincipalProvider(ctx)
+	id, err := q.GetPrincipalProviderByType(ctx, database.PrincipalProviderTypeActiveDirectory)
 	if err == nil {
 		return id, nil
 	}

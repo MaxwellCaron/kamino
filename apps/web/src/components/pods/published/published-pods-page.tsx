@@ -2,20 +2,22 @@ import type {
   PendingCloneBulkAction,
   PublishedPodsStats,
 } from "@/lib/pods/published-pods-types"
+import { getRouteApi, useNavigate } from "@tanstack/react-router"
 import { useMemo, useState } from "react"
 import type { ConfirmConfig } from "@/lib/confirm-dialog"
 import { ConfirmDialog } from "@/components/dialogs/confirm-dialog"
 import { Delete01Icon } from "@hugeicons/core-free-icons"
 import { ManagerCloneDialog } from "@/components/pods/published/manager-clone-dialog"
 import { ManualRouterCloneDialog } from "@/components/pods/published/manual-router-clone-dialog"
+import { PodOperationReviews } from "@/components/pods/published/pod-operation-reviews"
 import type { PublishedPodCatalogEntry } from "@/lib/pods/pod-types"
 import { PublishedPodsCatalogCard } from "@/components/pods/published/published-pods-catalog-card"
 import { PublishedPodsHeaderCard } from "@/components/pods/published/published-pods-header-card"
+import { canAccessAdmin } from "@/lib/auth/management-permissions"
 import { getPublishedPodsColumns } from "@/components/pods/published/published-pods-columns"
 import { podCloneTargetsQueryOptions } from "@/lib/pods/clone-targets-api"
 import { publishedPodsQueryOptions } from "@/lib/pods/publish-pod-api"
 import { showSingleMutationToast } from "@/components/feedback/mutation-progress-toast"
-import { useNavigate } from "@tanstack/react-router"
 import { usePublishedPodsBulkConfirm } from "@/hooks/pods/published/use-published-pods-bulk-confirm"
 import { usePublishedPodsManagerClones } from "@/hooks/pods/published/use-published-pods-manager-clones"
 import { usePublishedPodsPageMutations } from "@/hooks/pods/published/use-published-pods-page-mutations"
@@ -42,7 +44,10 @@ function computePublishedPodsStats(
   }
 }
 
+const publishedRouteApi = getRouteApi("/_pods/pods/published")
+
 export function PublishedPodsPage() {
+  const { user } = publishedRouteApi.useRouteContext()
   const navigate = useNavigate()
   const {
     data: podsData,
@@ -150,6 +155,9 @@ export function PublishedPodsPage() {
               stats={stats}
               onCloneRouter={() => setManualRouterCloneOpen(true)}
             />
+            {canAccessAdmin(user.management_permissions) && (
+              <PodOperationReviews />
+            )}
             <PublishedPodsCatalogCard
               columns={columns}
               error={podsError}

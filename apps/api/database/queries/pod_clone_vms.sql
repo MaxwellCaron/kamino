@@ -31,7 +31,7 @@ JOIN inventory_items ii
 JOIN published_pod_vms ppv
   ON ppv.id = cpv.published_pod_vm_id
 LEFT JOIN proxmox_vms pv
-  ON pv.inventory_item_id = cpv.inventory_item_id
+  ON pv.inventory_item_id = cpv.inventory_item_id AND pv.observation_status = 'present'
 WHERE cpv.cloned_pod_id = $1
 ORDER BY cpv.sort_order ASC;
 

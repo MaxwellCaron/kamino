@@ -20,7 +20,7 @@ type accessClient interface {
 	ListAccessUsers(ctx context.Context) ([]proxmox.AccessUser, error)
 	ListAccessGroups(ctx context.Context) ([]proxmox.AccessGroup, error)
 	CreateAccessUser(ctx context.Context, userid, comment string, enabled bool) error
-	UpdateAccessUser(ctx context.Context, userid, comment string, enabled *bool) error
+	UpdateAccessUser(ctx context.Context, userid string, update proxmox.AccessUserUpdate) error
 	AddAccessUserGroups(ctx context.Context, userid string, groups []string) error
 	SetAccessUserGroups(ctx context.Context, userid string, groups []string) error
 	DeleteAccessUser(ctx context.Context, userid string) error
@@ -99,6 +99,24 @@ func (s *Service) getProviderID(ctx context.Context) (uuid.UUID, error) {
 	return id, nil
 }
 
+// Reject reuse before the provider write. If persistence fails after creation,
+// a subsequent login must never resolve to the previous account's grants.
+func (s *Service) ensureNameAvailable(ctx context.Context, externalID string) error {
+	q := database.New(s.db)
+	providerID, err := ensureProvider(ctx, q)
+	if err != nil {
+		return err
+	}
+	_, err = q.GetPrincipalByExternalID(ctx, database.GetPrincipalByExternalIDParams{ProviderID: providerID, ExternalID: externalID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err == nil {
+		return fmt.Errorf("%w: principal %q is already linked; synchronize after deleting it upstream", principals.ErrPrincipalInUse, externalID)
+	}
+	return err
+}
+
 func (s *Service) upsertCreatedPrincipal(
 	ctx context.Context,
 	principalType database.PrincipalType,
@@ -123,16 +141,11 @@ func (s *Service) upsertCreatedPrincipal(
 		PrincipalType: principalType,
 		ExternalID:    externalID,
 		Name:          &name,
+		Description:   description,
+		Enabled:       true,
 		CreatedAt:     principalCreatedAtParam(time.Now().UTC()),
 	})
 	if err != nil {
-		return uuid.Nil, err
-	}
-
-	if err := q.UpdatePrincipalDescription(ctx, database.UpdatePrincipalDescriptionParams{
-		Description: &description,
-		ID:          principalID,
-	}); err != nil {
 		return uuid.Nil, err
 	}
 
@@ -158,6 +171,9 @@ func (s *Service) CreateUser(ctx context.Context, username, password, descriptio
 		return uuid.Nil, err
 	}
 
+	if err := s.ensureNameAvailable(ctx, userID); err != nil {
+		return uuid.Nil, err
+	}
 	if err := s.client.CreateAccessUser(ctx, userID, description, true); err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "password") {
 			return uuid.Nil, fmt.Errorf(
@@ -196,29 +212,28 @@ func (s *Service) UpdateUser(
 		return principals.ErrUnsupportedPrincipal
 	}
 
-	if err := s.client.UpdateAccessUser(ctx, p.ExternalID, description, nil); err != nil {
-		return err
-	}
-
-	if err := q.UpdatePrincipalDescription(ctx, database.UpdatePrincipalDescriptionParams{
-		Description: &description,
-		ID:          id,
-	}); err != nil {
-		return err
-	}
-
-	normalizedFullName, err := principals.NormalizeFullName(fullName)
+	normalized, err := principals.NormalizeFullName(fullName)
 	if err != nil {
 		return err
 	}
-	var fullNameValue *string
-	if normalizedFullName != "" {
-		fullNameValue = &normalizedFullName
+	update := proxmox.AccessUserUpdate{Comment: &description}
+	// Preserve Proxmox's existing first/last split on unrelated edits.
+	storedFullName := ""
+	if p.FullName != nil {
+		storedFullName = *p.FullName
 	}
-	return q.UpdatePrincipalFullName(ctx, database.UpdatePrincipalFullNameParams{
-		FullName: fullNameValue,
-		ID:       id,
-	})
+	if normalized != storedFullName {
+		first, last, _ := strings.Cut(normalized, " ")
+		update.FirstName, update.LastName = &first, &last
+	}
+	if err := s.client.UpdateAccessUser(ctx, p.ExternalID, update); err != nil {
+		return err
+	}
+	observed, err := s.lookupAccessUser(ctx, p.ExternalID)
+	if err != nil {
+		return err
+	}
+	return principals.UpdateProfile(ctx, q, id, observed.UserID, accessUserFullName(observed.FirstName, observed.LastName), observed.Comment)
 }
 
 func (s *Service) SetPassword(ctx context.Context, id uuid.UUID, password string) error {
@@ -258,7 +273,7 @@ func (s *Service) setUserEnabled(ctx context.Context, id uuid.UUID, enabled bool
 		return principals.ErrUnsupportedPrincipal
 	}
 
-	if err := s.client.UpdateAccessUser(ctx, p.ExternalID, "", &enabled); err != nil {
+	if err := s.client.UpdateAccessUser(ctx, p.ExternalID, proxmox.AccessUserUpdate{Enabled: &enabled}); err != nil {
 		return err
 	}
 	return nil
@@ -280,5 +295,5 @@ func (s *Service) DeleteUser(ctx context.Context, id uuid.UUID) error {
 	if err := s.client.DeleteAccessUser(ctx, p.ExternalID); err != nil {
 		return err
 	}
-	return q.DeletePrincipal(ctx, id)
+	return q.RetirePrincipal(ctx, id)
 }

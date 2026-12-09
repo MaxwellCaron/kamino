@@ -98,6 +98,14 @@ func (h *PodsHandler) hydrateClonedPod(
 		return clonedPodResponse{}, err
 	}
 
+	operationStatuses, err := q.ListUnfinishedCloneOperations(ctx, []uuid.UUID{clone.ID})
+	if err != nil {
+		return clonedPodResponse{}, err
+	}
+	if len(operationStatuses) > 0 {
+		status = cloneOperationStatus(operationStatuses[0].NeedsReview)
+	}
+
 	principals, err := q.ListPrincipalDetailsByIDs(ctx, []uuid.UUID{clone.UserPrincipalID})
 	if err != nil {
 		return clonedPodResponse{}, err
@@ -265,5 +273,19 @@ func (h *PodsHandler) clonedPodRuntimeStatusByCloneIDs(
 			byClone[id] = clonedPodRuntimeStatus([]string{"missing"})
 		}
 	}
+	operations, err := q.ListUnfinishedCloneOperations(ctx, cloneIDs)
+	if err != nil {
+		return nil, err
+	}
+	for _, op := range operations {
+		byClone[op.ID] = cloneOperationStatus(op.NeedsReview)
+	}
 	return byClone, nil
+}
+
+func cloneOperationStatus(review bool) string {
+	if review {
+		return "needs_review"
+	}
+	return "busy"
 }

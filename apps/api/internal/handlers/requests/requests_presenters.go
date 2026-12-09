@@ -17,6 +17,8 @@ func writeRequestServiceError(c *gin.Context, err error, operation string) {
 	switch {
 	case errors.Is(err, requestqueue.ErrRequestNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": "request not found"})
+	case errors.Is(err, requestqueue.ErrRequestInactive):
+		httpx.WriteConflict(c, err.Error())
 	case errors.Is(err, requestqueue.ErrRequestForbidden):
 		httpx.WriteForbidden(c)
 	case errors.Is(err, requestqueue.ErrRequestDirectExecution):

@@ -7,7 +7,6 @@ import (
 	"github.com/MaxwellCaron/kamino/database"
 	"github.com/MaxwellCaron/kamino/internal/inventory/poolmapping"
 	"github.com/MaxwellCaron/kamino/internal/names"
-	"github.com/MaxwellCaron/kamino/internal/proxmox/poolpath"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -15,7 +14,6 @@ import (
 
 type FolderPlacement struct {
 	FolderID uuid.UUID
-	Path     []string
 	PoolID   string
 }
 
@@ -258,48 +256,11 @@ func (s *Service) ChildFolderExists(ctx context.Context, parentID uuid.UUID, nam
 }
 
 func (s *Service) ResolveFolderPlacement(ctx context.Context, id uuid.UUID) (FolderPlacement, error) {
-	rows, err := database.New(s.db).GetAllInventoryItems(ctx)
+	binding, err := s.FolderPoolBinding(ctx, id)
 	if err != nil {
 		return FolderPlacement{}, err
 	}
-
-	itemsByID := make(map[uuid.UUID]database.GetAllInventoryItemsRow, len(rows))
-	for _, row := range rows {
-		itemsByID[row.ID] = row
-	}
-
-	item, ok := itemsByID[id]
-	if !ok {
-		return FolderPlacement{}, ErrInventoryFolderNotFound
-	}
-	if item.Kind != database.InventoryItemKindFolder {
-		return FolderPlacement{}, ErrInventoryItemNotFolder
-	}
-
-	path := make([]string, 0, 4)
-	for current := item; ; {
-		if current.ParentID == nil {
-			break
-		}
-
-		path = append(path, current.Name)
-
-		parent, ok := itemsByID[*current.ParentID]
-		if !ok {
-			return FolderPlacement{}, ErrInventoryParentNotFound
-		}
-		current = parent
-	}
-
-	for left, right := 0, len(path)-1; left < right; left, right = left+1, right-1 {
-		path[left], path[right] = path[right], path[left]
-	}
-
-	return FolderPlacement{
-		FolderID: id,
-		Path:     path,
-		PoolID:   poolpath.Encode(path),
-	}, nil
+	return FolderPlacement{FolderID: id, PoolID: binding.EffectivePoolID}, nil
 }
 
 func isUniqueViolation(err error) bool {

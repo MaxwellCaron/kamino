@@ -332,15 +332,7 @@ func (h *VMHandler) UpdateHardware(c *gin.Context) {
 			return false
 		}
 
-		cpuCount := int32(req.Sockets * req.Cores)
-		memoryMB := int32(req.Memory * 1024)
-		if err := h.Service.UpdateInventoryVMHardwareSummary(
-			c.Request.Context(),
-			target.ItemID,
-			cpuCount,
-			memoryMB,
-			float64(req.DiskSize),
-		); err != nil {
+		if err := h.Importer.RefreshVM(c.Request.Context(), target.ItemID); err != nil {
 			httpx.WriteLoggedError(c, http.StatusInternalServerError, "vm hardware updated in Proxmox but failed to refresh inventory metadata", "update vm hardware summary", err)
 			return false
 		}

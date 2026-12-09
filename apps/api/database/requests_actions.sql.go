@@ -44,9 +44,25 @@ type ApproveRequestParams struct {
 	ReviewerPrincipalID *uuid.UUID `json:"reviewer_principal_id"`
 }
 
-func (q *Queries) ApproveRequest(ctx context.Context, arg ApproveRequestParams) (Requests, error) {
+type ApproveRequestRow struct {
+	ID                   uuid.UUID          `json:"id"`
+	Family               RequestFamily      `json:"family"`
+	Kind                 string             `json:"kind"`
+	RequesterPrincipalID uuid.UUID          `json:"requester_principal_id"`
+	ReviewerPrincipalID  *uuid.UUID         `json:"reviewer_principal_id"`
+	Status               RequestStatus      `json:"status"`
+	ReviewedAt           pgtype.Timestamptz `json:"reviewed_at"`
+	ExecutionStartedAt   pgtype.Timestamptz `json:"execution_started_at"`
+	ExecutedAt           pgtype.Timestamptz `json:"executed_at"`
+	CanceledAt           pgtype.Timestamptz `json:"canceled_at"`
+	ExecutionError       *string            `json:"execution_error"`
+	CreatedAt            pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt            pgtype.Timestamptz `json:"updated_at"`
+}
+
+func (q *Queries) ApproveRequest(ctx context.Context, arg ApproveRequestParams) (ApproveRequestRow, error) {
 	row := q.db.QueryRow(ctx, approveRequest, arg.ID, arg.ReviewerPrincipalID)
-	var i Requests
+	var i ApproveRequestRow
 	err := row.Scan(
 		&i.ID,
 		&i.Family,
@@ -186,49 +202,42 @@ func (q *Queries) DenyRequest(ctx context.Context, arg DenyRequestParams) (DenyR
 	return i, err
 }
 
-const listExecutingRequests = `-- name: ListExecutingRequests :many
-SELECT
-    id,
-    family,
-    kind,
-    requester_principal_id,
-    reviewer_principal_id,
-    status,
-    reviewed_at,
-    execution_started_at,
-    executed_at,
-    canceled_at,
-    execution_error,
-    created_at,
-    updated_at
-FROM requests
-WHERE status = 'executing'
-ORDER BY execution_started_at ASC, id ASC
+const listRequestExecutionsForRecovery = `-- name: ListRequestExecutionsForRecovery :many
+SELECT r.id, r.kind, r.status, r.requester_principal_id, r.task_node, r.task_upid, ir.inventory_item_id
+FROM requests r
+LEFT JOIN inventory_requests ir ON ir.request_id = r.id
+WHERE r.status = 'executing'
+   OR (r.status = 'outcome_unconfirmed' AND r.task_upid IS NOT NULL)
+ORDER BY r.execution_started_at, r.id
 `
 
-func (q *Queries) ListExecutingRequests(ctx context.Context) ([]Requests, error) {
-	rows, err := q.db.Query(ctx, listExecutingRequests)
+type ListRequestExecutionsForRecoveryRow struct {
+	ID                   uuid.UUID     `json:"id"`
+	Kind                 string        `json:"kind"`
+	Status               RequestStatus `json:"status"`
+	RequesterPrincipalID uuid.UUID     `json:"requester_principal_id"`
+	TaskNode             *string       `json:"task_node"`
+	TaskUpid             *string       `json:"task_upid"`
+	InventoryItemID      *uuid.UUID    `json:"inventory_item_id"`
+}
+
+func (q *Queries) ListRequestExecutionsForRecovery(ctx context.Context) ([]ListRequestExecutionsForRecoveryRow, error) {
+	rows, err := q.db.Query(ctx, listRequestExecutionsForRecovery)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []Requests
+	var items []ListRequestExecutionsForRecoveryRow
 	for rows.Next() {
-		var i Requests
+		var i ListRequestExecutionsForRecoveryRow
 		if err := rows.Scan(
 			&i.ID,
-			&i.Family,
 			&i.Kind,
-			&i.RequesterPrincipalID,
-			&i.ReviewerPrincipalID,
 			&i.Status,
-			&i.ReviewedAt,
-			&i.ExecutionStartedAt,
-			&i.ExecutedAt,
-			&i.CanceledAt,
-			&i.ExecutionError,
-			&i.CreatedAt,
-			&i.UpdatedAt,
+			&i.RequesterPrincipalID,
+			&i.TaskNode,
+			&i.TaskUpid,
+			&i.InventoryItemID,
 		); err != nil {
 			return nil, err
 		}
@@ -240,97 +249,48 @@ func (q *Queries) ListExecutingRequests(ctx context.Context) ([]Requests, error)
 	return items, nil
 }
 
-const markRequestExecuted = `-- name: MarkRequestExecuted :one
-UPDATE requests
-SET
-    status = 'executed',
-    executed_at = now(),
-    execution_error = NULL
-WHERE id = $1
-  AND status = 'executing'
-RETURNING
-    id,
-    family,
-    kind,
-    requester_principal_id,
-    reviewer_principal_id,
-    status,
-    reviewed_at,
-    execution_started_at,
-    executed_at,
-    canceled_at,
-    execution_error,
-    created_at,
-    updated_at
+const recordRequestTask = `-- name: RecordRequestTask :one
+UPDATE requests SET task_node = $2, task_upid = $3
+WHERE id = $1 AND status = 'executing' AND task_upid IS NULL
+RETURNING id
 `
 
-func (q *Queries) MarkRequestExecuted(ctx context.Context, id uuid.UUID) (Requests, error) {
-	row := q.db.QueryRow(ctx, markRequestExecuted, id)
-	var i Requests
-	err := row.Scan(
-		&i.ID,
-		&i.Family,
-		&i.Kind,
-		&i.RequesterPrincipalID,
-		&i.ReviewerPrincipalID,
-		&i.Status,
-		&i.ReviewedAt,
-		&i.ExecutionStartedAt,
-		&i.ExecutedAt,
-		&i.CanceledAt,
-		&i.ExecutionError,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
+type RecordRequestTaskParams struct {
+	ID       uuid.UUID `json:"id"`
+	TaskNode *string   `json:"task_node"`
+	TaskUpid *string   `json:"task_upid"`
 }
 
-const markRequestExecutionFailed = `-- name: MarkRequestExecutionFailed :one
-UPDATE requests
-SET
-    status = 'execution_failed',
-    executed_at = now(),
+func (q *Queries) RecordRequestTask(ctx context.Context, arg RecordRequestTaskParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, recordRequestTask, arg.ID, arg.TaskNode, arg.TaskUpid)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const setRequestOutcome = `-- name: SetRequestOutcome :one
+UPDATE requests SET status = $1,
+    executed_at = CASE WHEN $1::request_status = 'outcome_unconfirmed' THEN NULL ELSE now() END,
     execution_error = $2
-WHERE id = $1
-  AND status = 'executing'
-RETURNING
-    id,
-    family,
-    kind,
-    requester_principal_id,
-    reviewer_principal_id,
-    status,
-    reviewed_at,
-    execution_started_at,
-    executed_at,
-    canceled_at,
-    execution_error,
-    created_at,
-    updated_at
+WHERE id = $3 AND status = $4
+RETURNING id
 `
 
-type MarkRequestExecutionFailedParams struct {
-	ID             uuid.UUID `json:"id"`
-	ExecutionError *string   `json:"execution_error"`
+type SetRequestOutcomeParams struct {
+	Outcome        RequestStatus `json:"outcome"`
+	ErrorMessage   *string       `json:"error_message"`
+	ID             uuid.UUID     `json:"id"`
+	PreviousStatus RequestStatus `json:"previous_status"`
 }
 
-func (q *Queries) MarkRequestExecutionFailed(ctx context.Context, arg MarkRequestExecutionFailedParams) (Requests, error) {
-	row := q.db.QueryRow(ctx, markRequestExecutionFailed, arg.ID, arg.ExecutionError)
-	var i Requests
-	err := row.Scan(
-		&i.ID,
-		&i.Family,
-		&i.Kind,
-		&i.RequesterPrincipalID,
-		&i.ReviewerPrincipalID,
-		&i.Status,
-		&i.ReviewedAt,
-		&i.ExecutionStartedAt,
-		&i.ExecutedAt,
-		&i.CanceledAt,
-		&i.ExecutionError,
-		&i.CreatedAt,
-		&i.UpdatedAt,
+func (q *Queries) SetRequestOutcome(ctx context.Context, arg SetRequestOutcomeParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, setRequestOutcome,
+		arg.Outcome,
+		arg.ErrorMessage,
+		arg.ID,
+		arg.PreviousStatus,
 	)
-	return i, err
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
 }

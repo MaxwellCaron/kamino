@@ -159,6 +159,10 @@ func TestDeleteClonedPodProxmoxVMMissingVMIsSuccess(t *testing.T) {
 		requests = append(requests, r.Method+" "+r.URL.Path)
 		mu.Unlock()
 
+		if r.URL.Path == "/api2/json/cluster/nextid" {
+			writeProxmoxAPIResponse(t, w, http.StatusOK, 101)
+			return
+		}
 		if r.Method == http.MethodDelete && r.URL.Path == "/api2/json/nodes/node1/qemu/101" {
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = w.Write([]byte(`{"errors":{"message":"Configuration file 'qemu-server/101.conf' does not exist"}}`))
@@ -176,8 +180,8 @@ func TestDeleteClonedPodProxmoxVMMissingVMIsSuccess(t *testing.T) {
 	mu.Lock()
 	gotRequests := append([]string(nil), requests...)
 	mu.Unlock()
-	if len(gotRequests) != 1 {
-		t.Fatalf("requests = %v, want one delete attempt", gotRequests)
+	if len(gotRequests) != 2 {
+		t.Fatalf("requests = %v, want deletion and cluster absence confirmation", gotRequests)
 	}
 }
 

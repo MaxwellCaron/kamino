@@ -68,7 +68,10 @@ export function PodHeader({
           <div className="relative flex min-w-0 flex-1 flex-col md:min-h-56">
             {showClone && (
               <div className="mb-4 flex justify-end md:absolute md:top-0 md:right-0 md:mb-0">
-                <Button onClick={onClone} disabled={!onClone}>
+                <Button
+                  onClick={onClone}
+                  disabled={!onClone || pod.templates_unavailable}
+                >
                   <HugeiconsIcon icon={CopyIcon} data-icon="inline-start" />
                   Clone
                 </Button>
@@ -85,6 +88,11 @@ export function PodHeader({
                 <p className="text-lg leading-relaxed text-muted-foreground">
                   {pod.description}
                 </p>
+                {pod.templates_unavailable && (
+                  <p className="text-sm font-medium">
+                    Cloning unavailable. A required template needs repair.
+                  </p>
+                )}
               </div>
 
               <div className="mt-6 flex flex-col gap-3">

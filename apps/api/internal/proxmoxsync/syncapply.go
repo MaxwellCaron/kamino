@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/MaxwellCaron/kamino/database"
+	"github.com/MaxwellCaron/kamino/internal/inventory"
 	"github.com/MaxwellCaron/kamino/internal/proxmox"
-	"github.com/MaxwellCaron/kamino/internal/proxmox/poolpath"
 	"github.com/google/uuid"
 )
 
@@ -37,22 +37,6 @@ func firstBlockerMessage(blockers []string) string {
 	return "blocked: " + blockers[0]
 }
 
-type syncApplyDecision struct {
-	Skip   bool
-	Reason string
-}
-
-func decideSyncApply(byID map[string]SyncChange, id string) (SyncChange, syncApplyDecision) {
-	change, ok := byID[id]
-	if !ok {
-		return SyncChange{}, syncApplyDecision{Skip: true, Reason: "no longer present in live diff"}
-	}
-	if !change.Actionable {
-		return change, syncApplyDecision{Skip: true, Reason: firstBlockerMessage(change.Blockers)}
-	}
-	return change, syncApplyDecision{}
-}
-
 // ApplySync re-derives the live diff, then applies the selected subset; a row no longer actionable is skipped.
 func (s *InventoryImporter) ApplySync(
 	ctx context.Context,
@@ -78,199 +62,115 @@ func (s *InventoryImporter) SyncAll(ctx context.Context) error {
 		log.Printf("Proxmox Sync All warning: %s", diff.Warning)
 	}
 
-	applied := 0
-	skipped := 0
-	var syncErrs []error
-	for _, change := range syncAllChanges(diff) {
-		if change.Kind == SyncChangeRemove && len(syncErrs) > 0 {
-			skipped++
-			log.Printf("Proxmox Sync All skipped removal %s: import failures require reconciliation first", change.ID)
-			continue
-		}
-		results, applyErr := s.ApplySync(ctx, syncSelectionForChange(change))
-		if applyErr != nil {
-			syncErrs = append(syncErrs, fmt.Errorf("%s %s: %w", change.Kind, change.ID, applyErr))
-			if ctx.Err() != nil {
-				break
-			}
-			continue
-		}
-
-		for _, result := range results {
-			switch result.Status {
-			case "success":
-				applied++
-			case "skipped":
-				skipped++
-				log.Printf("Proxmox Sync All skipped %s %s: %s", result.Kind, result.ID, result.Error)
-			case "error":
-				syncErrs = append(syncErrs, fmt.Errorf("%s %s: %s", result.Kind, result.ID, result.Error))
-			}
-		}
+	var selection SyncSelection
+	for _, change := range diff.Adds {
+		selection.AddIDs = append(selection.AddIDs, change.ID)
 	}
-
-	log.Printf(
-		"Proxmox Sync All complete: %d applied, %d skipped, %d failed",
-		applied,
-		skipped,
-		len(syncErrs),
-	)
-	return errors.Join(syncErrs...)
-}
-
-func syncAllChanges(diff SyncDiff) []SyncChange {
-	changes := make([]SyncChange, 0, len(diff.Adds)+len(diff.Updates)+len(diff.Removes))
-	changes = append(changes, diff.Adds...)
-	changes = append(changes, diff.Updates...)
-	changes = append(changes, diff.Removes...)
-	return changes
-}
-
-func syncSelectionForChange(change SyncChange) SyncSelection {
-	selection := SyncSelection{}
-	switch change.Kind {
-	case SyncChangeAdd:
-		selection.AddIDs = []string{change.ID}
-	case SyncChangeRemove:
-		selection.RemoveIDs = []string{change.ID}
-	case SyncChangeUpdate:
-		selection.UpdateIDs = []string{change.ID}
+	for _, change := range diff.Updates {
+		selection.UpdateIDs = append(selection.UpdateIDs, change.ID)
 	}
-	return selection
-}
-
-func (s *InventoryImporter) applySyncDiff(
-	ctx context.Context,
-	diff SyncDiff,
-	sel SyncSelection,
-) []SyncApplyResult {
-
-	addsByID := indexChanges(diff.Adds)
-	removesByID := indexChanges(diff.Removes)
-	updatesByID := indexChanges(diff.Updates)
-
-	q := database.New(s.db)
-
-	var results []SyncApplyResult
-
-	for _, id := range sel.AddIDs {
-		change, decision := decideSyncApply(addsByID, id)
-		if decision.Skip {
-			results = append(results, skippedSyncResult(id, SyncChangeAdd, decision.Reason))
-			continue
-		}
-		results = append(results, s.applyAdd(ctx, q, change))
+	for _, change := range diff.Removes {
+		selection.RemoveIDs = append(selection.RemoveIDs, change.ID)
 	}
-
-	for _, id := range sel.UpdateIDs {
-		change, decision := decideSyncApply(updatesByID, id)
-		if decision.Skip {
-			results = append(results, skippedSyncResult(id, SyncChangeUpdate, decision.Reason))
-			continue
-		}
-		results = append(results, s.applyUpdate(ctx, q, change))
-	}
-
-	// Do not remove inventory after a partially failed import.
-	importFailed := false
+	results := s.applySyncDiff(ctx, diff, selection)
+	var failures []error
 	for _, result := range results {
-		if result.Status == "error" {
-			importFailed = true
+		switch result.Status {
+		case "error":
+			failures = append(failures, fmt.Errorf("%s %s: %s", result.Kind, result.ID, result.Error))
+		case "skipped":
+			log.Printf("Proxmox sync skipped %s: %s", result.ID, result.Error)
 		}
 	}
-
-	for _, id := range sel.RemoveIDs {
-		if importFailed {
-			results = append(results, skippedSyncResult(id, SyncChangeRemove, "import failures require reconciliation first"))
-			continue
-		}
-		change, decision := decideSyncApply(removesByID, id)
-		if decision.Skip {
-			results = append(results, skippedSyncResult(id, SyncChangeRemove, decision.Reason))
-			continue
-		}
-		results = append(results, s.applyRemove(ctx, q, change))
+	if diff.incomplete {
+		failures = append(failures, errors.New("incomplete Proxmox guest observation"))
 	}
+	if len(diff.unchanged) > 0 {
+		err := database.New(s.db).TouchPresentGuests(ctx, database.TouchPresentGuestsParams{ItemIds: diff.unchanged, ObservedAt: observedTime(diff.observedAt)})
+		failures = append(failures, err)
+	}
+	return errors.Join(failures...)
+}
 
+func (s *InventoryImporter) applySyncDiff(ctx context.Context, diff SyncDiff, sel SyncSelection) []SyncApplyResult {
+	var results []SyncApplyResult
+	importFailed := diff.incomplete
+	for _, bucket := range []struct {
+		kind    SyncChangeKind
+		ids     []string
+		changes []SyncChange
+	}{
+		{SyncChangeAdd, sel.AddIDs, diff.Adds}, {SyncChangeUpdate, sel.UpdateIDs, diff.Updates}, {SyncChangeRemove, sel.RemoveIDs, diff.Removes},
+	} {
+		byID := indexChanges(bucket.changes)
+		for _, id := range bucket.ids {
+			change, ok := byID[id]
+			if !ok {
+				results = append(results, skippedSyncResult(id, bucket.kind, "no longer present in live diff"))
+				continue
+			}
+			var result SyncApplyResult
+			switch {
+			case change.Kind == SyncChangeRemove && importFailed:
+				result = skippedSyncResult(id, change.Kind, "import failures require reconciliation first")
+			case change.Kind == SyncChangeRemove:
+				result = s.applyRemove(ctx, database.New(s.db), change, diff.observedAt)
+			case !change.Actionable:
+				result = skippedSyncResult(id, change.Kind, firstBlockerMessage(change.Blockers))
+				if change.ItemID != uuid.Nil && change.observationStatus == "conflict" {
+					err := s.recordConflict(ctx, change, diff.observedAt)
+					if err != nil {
+						result.Status = "error"
+						result.Error = err.Error()
+					}
+				}
+			default:
+				_, err := s.persistObservation(ctx, change.observation, uuid.Nil, change.ItemID, diff.observedAt, scanGuest)
+				result = SyncApplyResult{ID: id, Kind: string(change.Kind), Status: "success"}
+				if err != nil {
+					result.Status = "error"
+					result.Error = err.Error()
+				}
+			}
+			if result.Status == "error" {
+				importFailed = true
+			}
+			results = append(results, result)
+		}
+	}
 	return results
 }
 
-func (s *InventoryImporter) applyAdd(
-	ctx context.Context,
-	q *database.Queries,
-	change SyncChange,
-) SyncApplyResult {
-	result := SyncApplyResult{ID: change.ID, Kind: string(SyncChangeAdd)}
-
-	rootID, err := ensureRootFolder(ctx, q)
+func (s *InventoryImporter) recordConflict(ctx context.Context, change SyncChange, at time.Time) error {
+	tx, err := s.db.Begin(ctx)
 	if err != nil {
-		result.Status = "error"
-		result.Error = fmt.Sprintf("ensuring root folder: %v", err)
-		log.Printf("proxmox sync add %s: %v", change.ID, err)
-		return result
+		return err
 	}
-
-	parentID, err := ensureImportedPoolParent(ctx, q, rootID, change.Pool)
+	defer tx.Rollback(ctx)
+	q := database.New(tx)
+	current, err := q.GetProxmoxVMByInventoryItemIDForUpdate(ctx, change.ItemID)
 	if err != nil {
-		result.Status = "error"
-		result.Error = fmt.Sprintf("syncing pool folder: %v", err)
-		log.Printf("proxmox sync add %s: %v", change.ID, err)
-		return result
+		return err
 	}
-
-	if err := s.importVM(ctx, parentID, change.Node, change.VMID, proxmox.GuestType(change.GuestType)); err != nil {
-		result.Status = "error"
-		result.Error = fmt.Sprintf("sync vm into inventory folder %s (Proxmox pool %q): %v", parentID, change.Pool, err)
-		log.Printf("proxmox sync add %s: %s", change.ID, result.Error)
-		return result
-	}
-
-	result.Status = "success"
-	return result
-}
-
-func (s *InventoryImporter) applyUpdate(
-	ctx context.Context,
-	q *database.Queries,
-	change SyncChange,
-) SyncApplyResult {
-	result := SyncApplyResult{ID: change.ID, Kind: string(SyncChangeUpdate)}
-
-	rootID, err := ensureRootFolder(ctx, q)
+	n, err := q.RecordGuestObservationStatus(ctx, database.RecordGuestObservationStatusParams{
+		ItemID: change.ItemID, Node: change.previousNode, Vmid: int32(change.VMID), Status: "conflict", CheckedAt: observedTime(at),
+	})
 	if err != nil {
-		result.Status = "error"
-		result.Error = fmt.Sprintf("resolving root folder: %v", err)
-		return result
+		return err
 	}
-	parentID, err := ensureImportedPoolParent(ctx, q, rootID, change.Pool)
-	if err != nil {
-		result.Status = "error"
-		result.Error = fmt.Sprintf("syncing pool folder: %v", err)
-		return result
+	if n > 0 && current.ObservationStatus != "conflict" {
+		if err := s.notifier.Notify(ctx, tx, inventory.Event{Scope: "tree", ItemID: &change.ItemID}); err != nil {
+			return err
+		}
 	}
-
-	if err := s.importVM(ctx, parentID, change.Node, change.VMID, proxmox.GuestType(change.GuestType)); err != nil {
-		result.Status = "error"
-		result.Error = fmt.Sprintf("sync vm into inventory folder %s (Proxmox pool %q): %v", parentID, change.Pool, err)
-		log.Printf("proxmox sync update %s: %s", change.ID, result.Error)
-		return result
-	}
-
-	result.Status = "success"
-	return result
-}
-
-func ensureImportedPoolParent(ctx context.Context, q *database.Queries, rootID uuid.UUID, poolID string) (uuid.UUID, error) {
-	if poolID == "" {
-		return rootID, nil
-	}
-	return ensureFolderPath(ctx, q, rootID, poolpath.Decode(poolID))
+	return tx.Commit(ctx)
 }
 
 func (s *InventoryImporter) applyRemove(
 	ctx context.Context,
 	q *database.Queries,
 	change SyncChange,
+	at time.Time,
 ) SyncApplyResult {
 	result := SyncApplyResult{ID: change.ID, Kind: string(SyncChangeRemove)}
 
@@ -297,8 +197,16 @@ func (s *InventoryImporter) applyRemove(
 	if configErr == nil {
 		return skippedSyncResult(change.ID, SyncChangeRemove, "guest config still exists in Proxmox")
 	}
-	if !proxmox.IsNotFound(configErr) {
+	if !proxmox.IsMissingGuestConfig(configErr, proxmox.GuestType(current.GuestType), current.Node, int(current.Vmid)) {
 		return skippedSyncResult(change.ID, SyncChangeRemove, fmt.Sprintf("cannot confirm guest is absent; inventory preserved: %v", configErr))
+	}
+
+	exists, err := s.client.ClusterHasVMID(checkCtx, int(current.Vmid))
+	if err != nil {
+		return skippedSyncResult(change.ID, SyncChangeRemove, fmt.Sprintf("cannot confirm cluster-wide absence: %v", err))
+	}
+	if exists {
+		return skippedSyncResult(change.ID, SyncChangeRemove, "VMID is still present in the cluster; inventory preserved")
 	}
 
 	tx, err := s.db.Begin(ctx)
@@ -314,31 +222,47 @@ func (s *InventoryImporter) applyRemove(
 		return skippedSyncResult(change.ID, SyncChangeRemove, "inventory mapping changed or could not be locked; inventory preserved")
 	}
 
-	// Re-check blockers immediately before deleting.
-	blockers, err := q.ListInventoryDeletionBlockersInSubtree(ctx, change.ItemID)
+	mappings, err := q.ListVMObservationsByVMID(ctx, current.Vmid)
+	if err != nil || len(mappings) != 1 || mappings[0].LastCheckedAt.Valid && mappings[0].LastCheckedAt.Time.After(at) {
+		return skippedSyncResult(change.ID, change.Kind, "inventory observation changed")
+	}
+	pending, err := q.HasGuestProvisioningOperation(ctx, current.Vmid)
+	if err != nil || pending {
+		return skippedSyncResult(change.ID, change.Kind, "cannot confirm that the guest is free of provisioning operations")
+	}
+	blockers, err := observationBlockers(ctx, q, change.ItemID)
 	if err != nil {
 		result.Status = "error"
-		result.Error = fmt.Sprintf("checking blockers: %v", err)
-		log.Printf("proxmox sync remove %s: checking blockers: %v", change.ID, err)
+		result.Error = err.Error()
 		return result
 	}
 	if len(blockers) > 0 {
-		result.Status = "skipped"
-		result.Error = "blocked: " + blockers[0].BlockerType + ": " + blockers[0].BlockerName
+		_, err = q.RecordGuestObservationStatus(ctx, database.RecordGuestObservationStatusParams{ItemID: change.ItemID, Node: current.Node, Vmid: current.Vmid, Status: "missing", CheckedAt: observedTime(at)})
+	} else if !change.Actionable {
+		return skippedSyncResult(change.ID, change.Kind, "removal was not explicitly selected as actionable")
+	} else {
+		err = q.DeleteInventoryItem(ctx, change.ItemID)
+	}
+	if err != nil {
+		result.Status = "error"
+		result.Error = err.Error()
 		return result
 	}
-
-	if err := q.DeleteInventoryItem(ctx, change.ItemID); err != nil {
-		result.Status = "error"
-		result.Error = fmt.Sprintf("delete inventory item: %v", err)
-		log.Printf("proxmox sync remove %s: %v", change.ID, err)
-		return result
+	if len(blockers) == 0 || locked.ObservationStatus != "missing" {
+		if err = s.notifier.Notify(ctx, tx, inventory.Event{Scope: "tree", ItemID: &change.ItemID}); err != nil {
+			result.Status = "error"
+			result.Error = err.Error()
+			return result
+		}
 	}
 
 	if err := tx.Commit(ctx); err != nil {
 		result.Status = "error"
 		result.Error = fmt.Sprintf("committing inventory removal: %v", err)
 		return result
+	}
+	if len(blockers) > 0 {
+		return skippedSyncResult(change.ID, change.Kind, "marked missing; retained for "+blockers[0])
 	}
 	result.Status = "success"
 	return result

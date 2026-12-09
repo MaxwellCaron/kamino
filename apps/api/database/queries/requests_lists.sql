@@ -138,7 +138,7 @@ LEFT JOIN inventory_items parent
   ON parent.id = ii.parent_id
 LEFT JOIN proxmox_vms pv
   ON pv.inventory_item_id = ir.inventory_item_id
-WHERE r.status IN ('approved', 'executing', 'denied', 'executed', 'execution_failed')
+WHERE r.status IN ('approved', 'executing', 'denied', 'executed', 'execution_failed', 'outcome_unconfirmed')
   AND r.kind = ANY(sqlc.arg(kinds)::TEXT[])
   AND (
       @search::TEXT = ''
@@ -177,7 +177,7 @@ LEFT JOIN inventory_items parent
   ON parent.id = ii.parent_id
 LEFT JOIN proxmox_vms pv
   ON pv.inventory_item_id = ir.inventory_item_id
-WHERE r.status IN ('approved', 'executing', 'denied', 'executed', 'execution_failed')
+WHERE r.status IN ('approved', 'executing', 'denied', 'executed', 'execution_failed', 'outcome_unconfirmed')
   AND r.kind = ANY(sqlc.arg(kinds)::TEXT[])
   AND (
       @search::TEXT = ''
@@ -337,7 +337,7 @@ LEFT JOIN inventory_items parent
 LEFT JOIN proxmox_vms pv
   ON pv.inventory_item_id = ir.inventory_item_id
 WHERE r.requester_principal_id = $1
-  AND r.status IN ('approved', 'executing', 'denied', 'executed', 'execution_failed')
+  AND r.status IN ('approved', 'executing', 'denied', 'executed', 'execution_failed', 'outcome_unconfirmed')
   AND (
       @search::TEXT = ''
       OR r.kind ILIKE '%' || @search::TEXT || '%'
@@ -365,7 +365,8 @@ SELECT
     count(*) FILTER (WHERE status = 'approved')::int AS approved,
     count(*) FILTER (WHERE status = 'denied')::int AS denied,
     count(*) FILTER (WHERE status = 'executed')::int AS executed,
-    count(*) FILTER (WHERE status = 'execution_failed')::int AS execution_failed
+    count(*) FILTER (WHERE status = 'execution_failed')::int AS execution_failed,
+    count(*) FILTER (WHERE status = 'outcome_unconfirmed')::int AS outcome_unconfirmed
 FROM requests
 WHERE kind = ANY(sqlc.arg(kinds)::TEXT[]);
 
@@ -385,7 +386,7 @@ LEFT JOIN inventory_items parent
 LEFT JOIN proxmox_vms pv
   ON pv.inventory_item_id = ir.inventory_item_id
 WHERE r.requester_principal_id = $1
-  AND r.status IN ('approved', 'executing', 'denied', 'executed', 'execution_failed')
+  AND r.status IN ('approved', 'executing', 'denied', 'executed', 'execution_failed', 'outcome_unconfirmed')
   AND (
       @search::TEXT = ''
       OR r.kind ILIKE '%' || @search::TEXT || '%'

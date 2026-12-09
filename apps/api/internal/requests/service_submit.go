@@ -114,7 +114,7 @@ func (s *Service) SubmitPersonalPodRequest(
 	defer tx.Rollback(ctx)
 
 	q = database.New(tx)
-	if _, err := q.LockRequestRequester(ctx, requesterPrincipalID); err != nil {
+	if err := lockActiveRequester(ctx, q, requesterPrincipalID); err != nil {
 		return database.GetRequestByIDRow{}, err
 	}
 	if _, err := q.GetPersonalPodByUser(ctx, requesterPrincipalID); err == nil {

@@ -116,6 +116,13 @@ func (h *PodsHandler) Create(c *gin.Context) {
 		return
 	}
 
+	ctx, journalErr := h.beginPodOperation(c.Request.Context(), "Create pod", "create/"+podsFolderID.String()+"/"+req.Name, nil)
+	if journalErr != nil {
+		httpx.WriteRequestError(c, journalErr)
+		return
+	}
+	c.Request = c.Request.WithContext(ctx)
+	defer h.reviewUnfinishedPodOperation(ctx)
 	podFolderID, err := h.Service.CreateFolder(c.Request.Context(), podsFolderID, req.Name)
 	if err != nil {
 		progress.Fail(inventoryRequestError(err).UserMessage)
@@ -123,12 +130,16 @@ func (h *PodsHandler) Create(c *gin.Context) {
 		return
 	}
 
+	if err := database.New(h.DB).SetPodOperationFolder(ctx, database.SetPodOperationFolderParams{ID: podOperationID(ctx), FolderID: &podFolderID}); err != nil {
+		httpx.WriteRequestError(c, checkpointError(err))
+		return
+	}
 	var devBatch *vmidalloc.Batch
 	var created map[int]clonedVM
 	provisioned := false
 	defer func() {
 		if !provisioned {
-			h.cleanupFailedPodProvision(podFolderID, created)
+			h.cleanupFailedPodProvision(c.Request.Context(), podFolderID, created)
 		}
 		devBatch.Release()
 	}()
@@ -326,6 +337,10 @@ func (h *PodsHandler) Create(c *gin.Context) {
 	}
 
 	provisioned = true
+	if e := h.completePodOperation(ctx); e != nil {
+		httpx.WriteRequestError(c, e)
+		return
+	}
 	progress.Succeed("Pod created successfully.")
 	metadata := map[string]any{"name": req.Name}
 	if automatedNetworking {

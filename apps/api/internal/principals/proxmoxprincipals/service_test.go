@@ -31,6 +31,8 @@ func (f *fakeAccessClient) AuthenticateTicket(
 	return proxmox.TicketAuthResult{UserID: userid}, nil
 }
 
+func (f *fakeAccessClient) CheckPrincipalListAccess(context.Context, string) error { return nil }
+
 func (f *fakeAccessClient) ListAccessUsers(context.Context) ([]proxmox.AccessUser, error) {
 	return append([]proxmox.AccessUser(nil), f.users...), nil
 }
@@ -54,15 +56,23 @@ func (f *fakeAccessClient) CreateAccessUser(
 
 func (f *fakeAccessClient) UpdateAccessUser(
 	ctx context.Context,
-	userid, comment string,
-	enabled *bool,
+	userid string,
+	update proxmox.AccessUserUpdate,
 ) error {
 	_ = ctx
-	_ = comment
 	for index, user := range f.users {
 		if user.UserID == userid {
-			if enabled != nil {
-				if *enabled {
+			if update.Comment != nil {
+				f.users[index].Comment = *update.Comment
+			}
+			if update.FirstName != nil {
+				f.users[index].FirstName = *update.FirstName
+			}
+			if update.LastName != nil {
+				f.users[index].LastName = *update.LastName
+			}
+			if update.Enabled != nil {
+				if *update.Enabled {
 					f.users[index].Enable = 1
 				} else {
 					f.users[index].Enable = 0
@@ -124,7 +134,7 @@ func TestEnableDisableUserUpdatesProvider(t *testing.T) {
 	}
 
 	enabled := true
-	if err := client.UpdateAccessUser(context.Background(), "alice@ad", "", &enabled); err != nil {
+	if err := client.UpdateAccessUser(context.Background(), "alice@ad", proxmox.AccessUserUpdate{Enabled: &enabled}); err != nil {
 		t.Fatalf("UpdateAccessUser(enable) error = %v", err)
 	}
 	if client.users[0].Enable != 1 {
@@ -132,7 +142,7 @@ func TestEnableDisableUserUpdatesProvider(t *testing.T) {
 	}
 
 	disabled := false
-	if err := client.UpdateAccessUser(context.Background(), "alice@ad", "", &disabled); err != nil {
+	if err := client.UpdateAccessUser(context.Background(), "alice@ad", proxmox.AccessUserUpdate{Enabled: &disabled}); err != nil {
 		t.Fatalf("UpdateAccessUser(disable) error = %v", err)
 	}
 	if client.users[0].Enable != 0 {

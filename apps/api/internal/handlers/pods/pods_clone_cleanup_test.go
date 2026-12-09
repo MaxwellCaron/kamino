@@ -406,3 +406,17 @@ func readWithTimeout[T any](t *testing.T, ch <-chan T, timeout time.Duration) T 
 		return *new(T)
 	}
 }
+
+func TestUnconfirmedCloneTaskRetainsFolderAndVM(t *testing.T) {
+	called := false
+	err := runFailedPodProvisionCleanup(context.Background(), uuid.New(), map[int]clonedVM{
+		321: {TargetNode: "node1", VMID: 321, CloneTask: proxmox.CloneTask{Node: "node1", UPID: "unknown"}},
+	}, 1, failedPodProvisionCleanupCallbacks{
+		waitCloneTask:   func(context.Context, string, string) error { return context.DeadlineExceeded },
+		deleteProxmoxVM: func(context.Context, string, int) error { called = true; return nil },
+		deleteFolder:    func(context.Context, uuid.UUID) error { called = true; return nil },
+	})
+	if err == nil || called {
+		t.Fatalf("uncertain task cleanup: err=%v, deleted=%t", err, called)
+	}
+}

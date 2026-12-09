@@ -72,21 +72,8 @@ func (s *Service) updateGroupMembers(
 			continue
 		}
 
-		if add {
-			if err := q.InsertGroupMembership(ctx, database.InsertGroupMembershipParams{
-				GroupID:  groupID,
-				MemberID: memberID,
-			}); err != nil {
-				return failed, fmt.Errorf("persist added group membership: %w", err)
-			}
-			continue
-		}
-
-		if err := q.DeleteGroupMembership(ctx, database.DeleteGroupMembershipParams{
-			GroupID:  groupID,
-			MemberID: memberID,
-		}); err != nil {
-			return failed, fmt.Errorf("persist removed group membership: %w", err)
+		if err := principals.StoreMembership(ctx, s.db, groupID, memberID, add); err != nil {
+			return failed, fmt.Errorf("persist membership change: %w", err)
 		}
 	}
 
@@ -237,7 +224,9 @@ func (s *Service) SetUserGroups(
 		}
 	}
 	if len(providerErrors) > 0 {
-		return errors.Join(providerErrors...)
+		// LDAP can accept part of the batch. Observe the actual memberships
+		// before reporting the provider errors.
+		return errors.Join(append(providerErrors, s.sync.Run(ctx))...)
 	}
 
 	tx, err := s.db.Begin(ctx)

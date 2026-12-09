@@ -184,11 +184,12 @@ func (s *Service) ListRequestHistoryByRequesterTable(
 // ManagerRequestStatusCounts holds per-status totals for requests the actor
 // may review, independent of table pagination or search.
 type ManagerRequestStatusCounts struct {
-	Pending         int32
-	Approved        int32
-	Denied          int32
-	Executed        int32
-	ExecutionFailed int32
+	Pending            int32
+	Approved           int32
+	Denied             int32
+	Executed           int32
+	OutcomeUnconfirmed int32
+	ExecutionFailed    int32
 }
 
 // CountManagerRequestStatuses returns authorization-scoped status aggregates
@@ -209,11 +210,12 @@ func (s *Service) CountManagerRequestStatuses(
 	}
 
 	return ManagerRequestStatusCounts{
-		Pending:         row.Pending,
-		Approved:        row.Approved,
-		Denied:          row.Denied,
-		Executed:        row.Executed,
-		ExecutionFailed: row.ExecutionFailed,
+		Pending:            row.Pending,
+		Approved:           row.Approved,
+		Denied:             row.Denied,
+		Executed:           row.Executed,
+		OutcomeUnconfirmed: row.OutcomeUnconfirmed,
+		ExecutionFailed:    row.ExecutionFailed,
 	}, nil
 }
 

@@ -24,6 +24,7 @@ import { DataTableColumnHeader } from "@/components/data-table/data-table-column
 import { EnabledBadge } from "@workspace/ui/components/enabled-badge"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { createRowSelectionColumn } from "@/components/data-table/data-table-row-selection-column"
+import { vnetActivationLabels } from "@/lib/sdn/sdn-types"
 
 type VNetColumnsOptions = {
   canManage: boolean
@@ -48,6 +49,17 @@ export function getVNetColumns({
       ),
       cell: ({ row }) => (
         <span className="mx-3 text-wrap">{row.original.vnet}</span>
+      ),
+    },
+    {
+      accessorKey: "activation",
+      header: "Configuration",
+      cell: ({ row }) => (
+        <span className="mx-3">
+          {row.original.activation
+            ? vnetActivationLabels[row.original.activation]
+            : "Unavailable"}
+        </span>
       ),
     },
     {

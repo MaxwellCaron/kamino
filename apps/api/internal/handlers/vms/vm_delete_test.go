@@ -15,7 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-func TestVerifyVMRecordIdentityForDeleteAllowsMissingUpstream(t *testing.T) {
+func TestVerifyVMRecordIdentityForDeleteRequiresProviderIdentity(t *testing.T) {
 	itemID := uuid.New()
 	upstreamUUID := uuid.New()
 	record := authorization.VMRecord{
@@ -27,12 +27,9 @@ func TestVerifyVMRecordIdentityForDeleteAllowsMissingUpstream(t *testing.T) {
 	}
 	px := &fakeVMProxmox{identityErr: fmt.Errorf("404 Not Found")}
 
-	target, reqErr := vmaccess.VerifyVMRecordIdentityForAction(context.Background(), px, record, true)
-	if reqErr != nil {
-		t.Fatalf("verifyVMRecordIdentityForAction returned error: %v", reqErr)
-	}
-	if target.ItemID != itemID || target.Node != "node-a" || target.VMID != 101 || target.GuestType != proxmox.GuestQEMU {
-		t.Fatalf("target = %+v, want database-backed target", target)
+	_, reqErr := vmaccess.VerifyVMRecordIdentity(context.Background(), px, record)
+	if reqErr == nil {
+		t.Fatal("deletion accepted an unverifiable identity")
 	}
 }
 

@@ -190,6 +190,13 @@ func (h *PodsHandler) CloneRouter(c *gin.Context) {
 		return
 	}
 
+	ctx, journalErr := h.beginPodOperation(c.Request.Context(), "Clone router", "router/"+targetFolderID.String(), &targetFolderID)
+	if journalErr != nil {
+		httpx.WriteRequestError(c, journalErr)
+		return
+	}
+	c.Request = c.Request.WithContext(ctx)
+	defer h.reviewUnfinishedPodOperation(ctx)
 	var created map[int]clonedVM
 	provisioned := false
 	recordFailure := func(reqErr *httpx.RequestError) {
@@ -210,7 +217,7 @@ func (h *PodsHandler) CloneRouter(c *gin.Context) {
 	}
 	defer func() {
 		if !provisioned {
-			h.cleanupFailedPodProvision(uuid.Nil, created)
+			h.cleanupFailedPodProvision(c.Request.Context(), uuid.Nil, created)
 		}
 	}()
 
@@ -294,6 +301,10 @@ func (h *PodsHandler) CloneRouter(c *gin.Context) {
 	}
 
 	provisioned = true
+	if e := h.completePodOperation(ctx); e != nil {
+		httpx.WriteRequestError(c, e)
+		return
+	}
 
 	if h.Audit != nil {
 		itemID := createdVM.response.ItemID

@@ -1,6 +1,6 @@
 import type {
+  ApiManagerRequestStatusCounts,
   ApiRequestScope,
-  ApiRequestStatus,
 } from "@/lib/requests/request-types"
 import {
   ManagementPermissionKeys,
@@ -205,22 +205,24 @@ export function RequestsPage() {
   const isRequestsLoading = isTreeLoading || isPendingLoading
   const pendingCount = pendingPage?.total ?? 0
   const completedCount = isCompletedLoading ? null : (completedPage?.total ?? 0)
-  const statusCounts = useMemo((): Record<ApiRequestStatus, number> => {
+  const statusCounts = useMemo((): ApiManagerRequestStatusCounts => {
     return {
       pending: statusCountsData?.pending ?? 0,
       approved: statusCountsData?.approved ?? 0,
       denied: statusCountsData?.denied ?? 0,
       executed: statusCountsData?.executed ?? 0,
+      outcome_unconfirmed: statusCountsData?.outcome_unconfirmed ?? 0,
       execution_failed: statusCountsData?.execution_failed ?? 0,
     }
   }, [statusCountsData])
 
   const chartData = useMemo(() => {
-    const statusClasses: Record<ApiRequestStatus, string> = {
+    const statusClasses: Record<keyof ApiManagerRequestStatusCounts, string> = {
       pending: "fill-amber-600/75 dark:fill-amber-400/75",
       approved: "fill-purple-600/75 dark:fill-purple-400/75",
       denied: "fill-red-600/75 dark:fill-red-400/75",
       executed: "fill-emerald-600/75 dark:fill-emerald-400/75",
+      outcome_unconfirmed: "fill-amber-600/75 dark:fill-amber-400/75",
       execution_failed: "fill-orange-600/75 dark:fill-orange-400/75",
     }
 
@@ -228,9 +230,12 @@ export function RequestsPage() {
       value > 0
         ? [
             {
-              label: formatRequestStatus(status as ApiRequestStatus),
+              label: formatRequestStatus(
+                status as keyof ApiManagerRequestStatusCounts
+              ),
               value,
-              className: statusClasses[status as ApiRequestStatus],
+              className:
+                statusClasses[status as keyof ApiManagerRequestStatusCounts],
             },
           ]
         : []

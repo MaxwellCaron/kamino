@@ -1,3 +1,7 @@
+-- name: GetActivePersonalPodOwner :one
+SELECT name, external_id FROM principals
+WHERE id = $1 AND principal_type = 'user' AND retired_at IS NULL AND status IS TRUE;
+
 -- name: GetPersonalPodByUser :one
 SELECT
     id,

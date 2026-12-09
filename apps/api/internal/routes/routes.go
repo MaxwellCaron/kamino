@@ -88,6 +88,8 @@ func RegisterRoutes(
 	protected.POST("/inventory/folders", inventory.CreateFolder)
 	protected.POST("/inventory/folders/:id/rename", inventory.RenameFolder)
 	protected.PUT("/inventory/folders/:id/vm-limit", inventory.UpdateFolderVMLimit)
+	protected.GET("/inventory/folders/:id/proxmox-pool", inventory.GetFolderPoolBinding)
+	protected.PUT("/inventory/folders/:id/proxmox-pool", inventory.SetFolderPoolBinding)
 	protected.POST("/inventory/folders/:id/ensure-proxmox-pool", inventory.EnsureFolderProxmoxPool)
 	protected.DELETE("/inventory/folders/:id", inventory.DeleteFolder)
 
@@ -126,6 +128,8 @@ func RegisterRoutes(
 		protected.GET("/pods/personal", pods.GetPersonalPod)
 		protected.POST("/pods/personal", pods.CreatePersonalPod)
 		protected.GET("/pods/publish/options", pods.GetPublishOptions)
+		protected.GET("/pods/operations/reviews", pods.ListPodOperationReviews)
+		protected.POST("/pods/operations/reviews/:id/resolve", pods.ResolvePodOperationReview)
 		protected.GET("/pods/published", pods.ListPublished)
 		protected.POST("/pods/published", pods.SavePublished)
 		protected.GET("/pods/published/progress/:id", pods.GetPublishedProgress)

@@ -26,7 +26,7 @@ SELECT
     pv.notes,
     pv.cpu_count,
     pv.memory_mb,
-    pv.disk_gb,
+    pv.disk_gb, pv.observation_status, pv.last_seen_at, pv.observed_pool_id,
     perms.allowed_mask,
     perms.denied_mask
 FROM inventory_items ii
@@ -77,7 +77,7 @@ visible_items AS (
         pv.notes,
         pv.cpu_count,
         pv.memory_mb,
-        pv.disk_gb,
+        pv.disk_gb, pv.observation_status, pv.last_seen_at, pv.observed_pool_id,
         perms.allowed_mask,
         perms.denied_mask,
         1 AS priority
@@ -126,7 +126,7 @@ ancestor_rows AS (
         NULL::TEXT AS notes,
         NULL::INTEGER AS cpu_count,
         NULL::INTEGER AS memory_mb,
-        NULL::NUMERIC AS disk_gb,
+        NULL::NUMERIC AS disk_gb, NULL::TEXT AS observation_status, NULL::TIMESTAMPTZ AS last_seen_at, NULL::TEXT AS observed_pool_id,
         0::BIGINT AS allowed_mask,
         0::BIGINT AS denied_mask,
         2 AS priority
@@ -142,7 +142,7 @@ combined AS (
 SELECT DISTINCT ON (id)
     id, parent_id, kind, name, description, inherit_permissions,
     direct_vm_limit, effective_vm_limit, vm_count,
-    node, vmid, guest_type, is_template, notes, cpu_count, memory_mb, disk_gb,
+    node, vmid, guest_type, is_template, notes, cpu_count, memory_mb, disk_gb, observation_status, last_seen_at, observed_pool_id,
     allowed_mask, denied_mask
 FROM combined
 ORDER BY id, priority;
@@ -171,7 +171,7 @@ SELECT
     pv.notes,
     pv.cpu_count,
     pv.memory_mb,
-    pv.disk_gb,
+    pv.disk_gb, pv.observation_status, pv.last_seen_at, pv.observed_pool_id,
     perms.allowed_mask,
     perms.denied_mask
 FROM inventory_items ii
@@ -213,7 +213,7 @@ SELECT
     pv.notes,
     pv.cpu_count,
     pv.memory_mb,
-    pv.disk_gb,
+    pv.disk_gb, pv.observation_status, pv.last_seen_at, pv.observed_pool_id,
     perms.allowed_mask,
     perms.denied_mask
 FROM inventory_items ii

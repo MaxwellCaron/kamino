@@ -58,38 +58,10 @@ func (q *Queries) DeleteGroupMembershipsByProvider(ctx context.Context, provider
 	return err
 }
 
-const deletePrincipal = `-- name: DeletePrincipal :exec
-DELETE FROM principals WHERE id = $1
-`
-
-func (q *Queries) DeletePrincipal(ctx context.Context, id uuid.UUID) error {
-	_, err := q.db.Exec(ctx, deletePrincipal, id)
-	return err
-}
-
-const deleteStalePrincipals = `-- name: DeleteStalePrincipals :execrows
-DELETE FROM principals
-WHERE provider_id = $1
-  AND external_id != ALL($2::text[])
-`
-
-type DeleteStalePrincipalsParams struct {
-	ProviderID      uuid.UUID `json:"provider_id"`
-	KeptExternalIds []string  `json:"kept_external_ids"`
-}
-
-func (q *Queries) DeleteStalePrincipals(ctx context.Context, arg DeleteStalePrincipalsParams) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteStalePrincipals, arg.ProviderID, arg.KeptExternalIds)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const getAllGroups = `-- name: GetAllGroups :many
 SELECT id, external_id, name, full_name, description, created_at
 FROM principals
-WHERE provider_id = $1 AND principal_type = 'group'
+WHERE provider_id = $1 AND retired_at IS NULL AND principal_type = 'group'
 ORDER BY name
 `
 
@@ -132,7 +104,7 @@ func (q *Queries) GetAllGroups(ctx context.Context, providerID uuid.UUID) ([]Get
 const getAllUsers = `-- name: GetAllUsers :many
 SELECT id, external_id, name, full_name, description, created_at, status
 FROM principals
-WHERE provider_id = $1 AND principal_type = 'user'
+WHERE provider_id = $1 AND retired_at IS NULL AND principal_type = 'user'
 ORDER BY name
 `
 
@@ -221,7 +193,7 @@ func (q *Queries) GetGroupMembers(ctx context.Context, groupID uuid.UUID) ([]Get
 const getPrincipalByExternalID = `-- name: GetPrincipalByExternalID :one
 SELECT id, provider_id, principal_type, external_id, name, full_name, description
 FROM principals
-WHERE provider_id = $1 AND external_id = $2
+WHERE provider_id = $1 AND external_id = $2 AND retired_at IS NULL
 `
 
 type GetPrincipalByExternalIDParams struct {
@@ -257,7 +229,7 @@ func (q *Queries) GetPrincipalByExternalID(ctx context.Context, arg GetPrincipal
 const getPrincipalByID = `-- name: GetPrincipalByID :one
 SELECT id, provider_id, principal_type, external_id, name, full_name, description
 FROM principals
-WHERE id = $1
+WHERE id = $1 AND retired_at IS NULL
 `
 
 type GetPrincipalByIDRow struct {
@@ -316,7 +288,7 @@ func (q *Queries) GetPrincipalProviderByType(ctx context.Context, providerType P
 const getPrincipalsByIDs = `-- name: GetPrincipalsByIDs :many
 SELECT id, principal_type
 FROM principals
-WHERE id = ANY($1::UUID[])
+WHERE id = ANY($1::UUID[]) AND retired_at IS NULL
 `
 
 type GetPrincipalsByIDsRow struct {
@@ -543,32 +515,81 @@ func (q *Queries) ListPrincipalDetailsByIDs(ctx context.Context, ids []uuid.UUID
 	return items, nil
 }
 
-const updatePrincipalDescription = `-- name: UpdatePrincipalDescription :exec
-UPDATE principals SET description = $1 WHERE id = $2
+const markPrincipalMembershipChange = `-- name: MarkPrincipalMembershipChange :execrows
+UPDATE principals SET updated_at = now() WHERE id = $1 AND retired_at IS NULL
 `
 
-type UpdatePrincipalDescriptionParams struct {
-	Description *string   `json:"description"`
+func (q *Queries) MarkPrincipalMembershipChange(ctx context.Context, id uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, markPrincipalMembershipChange, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const retireMissingPrincipals = `-- name: RetireMissingPrincipals :execrows
+UPDATE principals SET retired_at = now(), status = false
+WHERE provider_id = $1 AND retired_at IS NULL
+  AND external_id != ALL($2::text[])
+`
+
+type RetireMissingPrincipalsParams struct {
+	ProviderID      uuid.UUID `json:"provider_id"`
+	KeptExternalIds []string  `json:"kept_external_ids"`
+}
+
+func (q *Queries) RetireMissingPrincipals(ctx context.Context, arg RetireMissingPrincipalsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, retireMissingPrincipals, arg.ProviderID, arg.KeptExternalIds)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const retirePrincipal = `-- name: RetirePrincipal :exec
+UPDATE principals SET retired_at = now(), status = false WHERE id = $1 AND retired_at IS NULL
+`
+
+func (q *Queries) RetirePrincipal(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, retirePrincipal, id)
+	return err
+}
+
+const tryLockPrincipalSync = `-- name: TryLockPrincipalSync :one
+SELECT pg_try_advisory_xact_lock(740020005)::boolean AS locked
+`
+
+func (q *Queries) TryLockPrincipalSync(ctx context.Context) (bool, error) {
+	row := q.db.QueryRow(ctx, tryLockPrincipalSync)
+	var locked bool
+	err := row.Scan(&locked)
+	return locked, err
+}
+
+const updatePrincipalProfile = `-- name: UpdatePrincipalProfile :execrows
+UPDATE principals SET name = $2, full_name = NULLIF($3::text, ''),
+    description = NULLIF($4::text, '')
+WHERE id = $1 AND retired_at IS NULL
+`
+
+type UpdatePrincipalProfileParams struct {
 	ID          uuid.UUID `json:"id"`
+	Name        *string   `json:"name"`
+	FullName    string    `json:"full_name"`
+	Description string    `json:"description"`
 }
 
-func (q *Queries) UpdatePrincipalDescription(ctx context.Context, arg UpdatePrincipalDescriptionParams) error {
-	_, err := q.db.Exec(ctx, updatePrincipalDescription, arg.Description, arg.ID)
-	return err
-}
-
-const updatePrincipalFullName = `-- name: UpdatePrincipalFullName :exec
-UPDATE principals SET full_name = $1 WHERE id = $2
-`
-
-type UpdatePrincipalFullNameParams struct {
-	FullName *string   `json:"full_name"`
-	ID       uuid.UUID `json:"id"`
-}
-
-func (q *Queries) UpdatePrincipalFullName(ctx context.Context, arg UpdatePrincipalFullNameParams) error {
-	_, err := q.db.Exec(ctx, updatePrincipalFullName, arg.FullName, arg.ID)
-	return err
+func (q *Queries) UpdatePrincipalProfile(ctx context.Context, arg UpdatePrincipalProfileParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updatePrincipalProfile,
+		arg.ID,
+		arg.Name,
+		arg.FullName,
+		arg.Description,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const updatePrincipalStatus = `-- name: UpdatePrincipalStatus :exec
@@ -585,40 +606,13 @@ func (q *Queries) UpdatePrincipalStatus(ctx context.Context, arg UpdatePrincipal
 	return err
 }
 
-const upsertPrincipal = `-- name: UpsertPrincipal :one
-INSERT INTO principals (provider_id, principal_type, external_id, name)
-VALUES ($1, $2, $3, $4)
-ON CONFLICT (provider_id, external_id)
-DO UPDATE SET name = EXCLUDED.name, principal_type = EXCLUDED.principal_type
-RETURNING id
-`
-
-type UpsertPrincipalParams struct {
-	ProviderID    uuid.UUID     `json:"provider_id"`
-	PrincipalType PrincipalType `json:"principal_type"`
-	ExternalID    string        `json:"external_id"`
-	Name          *string       `json:"name"`
-}
-
-func (q *Queries) UpsertPrincipal(ctx context.Context, arg UpsertPrincipalParams) (uuid.UUID, error) {
-	row := q.db.QueryRow(ctx, upsertPrincipal,
-		arg.ProviderID,
-		arg.PrincipalType,
-		arg.ExternalID,
-		arg.Name,
-	)
-	var id uuid.UUID
-	err := row.Scan(&id)
-	return id, err
-}
-
 const upsertSyncedPrincipal = `-- name: UpsertSyncedPrincipal :one
-INSERT INTO principals (provider_id, principal_type, external_id, name, created_at)
-VALUES ($1, $2, $3, $4, $5)
-ON CONFLICT (provider_id, external_id)
-DO UPDATE SET
-    name = EXCLUDED.name,
-    principal_type = EXCLUDED.principal_type
+INSERT INTO principals (provider_id, principal_type, external_id, name, full_name, description, status, created_at)
+VALUES ($1, $2, $3, $4, NULLIF($5::text, ''), NULLIF($6::text, ''),
+        $7::boolean, $8)
+ON CONFLICT (provider_id, external_id) WHERE retired_at IS NULL
+DO UPDATE SET name = EXCLUDED.name, full_name = EXCLUDED.full_name,
+              description = EXCLUDED.description, status = EXCLUDED.status
 RETURNING id
 `
 
@@ -627,6 +621,9 @@ type UpsertSyncedPrincipalParams struct {
 	PrincipalType PrincipalType      `json:"principal_type"`
 	ExternalID    string             `json:"external_id"`
 	Name          *string            `json:"name"`
+	FullName      string             `json:"full_name"`
+	Description   string             `json:"description"`
+	Enabled       bool               `json:"enabled"`
 	CreatedAt     pgtype.Timestamptz `json:"created_at"`
 }
 
@@ -636,6 +633,9 @@ func (q *Queries) UpsertSyncedPrincipal(ctx context.Context, arg UpsertSyncedPri
 		arg.PrincipalType,
 		arg.ExternalID,
 		arg.Name,
+		arg.FullName,
+		arg.Description,
+		arg.Enabled,
 		arg.CreatedAt,
 	)
 	var id uuid.UUID

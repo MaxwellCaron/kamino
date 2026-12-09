@@ -3,18 +3,21 @@ package proxmox
 import (
 	"context"
 	"fmt"
-	"strings"
 )
 
-// IsMissingVMError reports whether Proxmox says a guest is already absent.
-func IsMissingVMError(err error) bool {
-	if err == nil {
-		return false
+// A missing node-local config can also mean the guest migrated to another node.
+func (c *Client) confirmGuestDeletion(ctx context.Context, gt GuestType, node string, vmid int, err error) error {
+	if !IsMissingGuestConfig(err, gt, node, vmid) {
+		return err
 	}
-	message := strings.ToLower(err.Error())
-	return strings.Contains(message, "does not exist") ||
-		strings.Contains(message, "not found") ||
-		strings.Contains(message, "no such vm")
+	exists, checkErr := c.ClusterHasVMID(ctx, vmid)
+	if checkErr != nil {
+		return fmt.Errorf("checking cluster-wide absence of VM %d: %w", vmid, checkErr)
+	}
+	if exists {
+		return fmt.Errorf("VM %d is still present in Proxmox", vmid)
+	}
+	return nil
 }
 
 func (c *Client) startPowerTask(
@@ -95,31 +98,19 @@ func (c *Client) DeleteVM(ctx context.Context, gt GuestType, node string, vmid i
 	path := guestPath(gt, node, vmid, "")
 	var resp apiResponse[string]
 	if err := c.delete(ctx, path, &resp); err != nil {
-		if IsMissingVMError(err) {
-			return nil
-		}
-		return fmt.Errorf("deleting VM: %w", err)
+		return c.confirmGuestDeletion(ctx, gt, node, vmid, err)
 	}
-	if err := c.waitForTask(ctx, node, resp.Data); err != nil && !IsMissingVMError(err) {
-		return err
-	}
-	return nil
+	return c.waitForTask(ctx, node, resp.Data)
 }
 
 // DeleteVMStopped checks if a guest is running, stops it if so, and then deletes it.
 func (c *Client) DeleteVMStopped(ctx context.Context, gt GuestType, node string, vmid int) error {
 	status, err := c.GetVMRuntimeStatus(ctx, gt, node, vmid)
 	if err != nil {
-		if IsMissingVMError(err) {
-			return nil
-		}
-		return err
+		return c.confirmGuestDeletion(ctx, gt, node, vmid, err)
 	}
 	if status == "running" {
 		if err := c.StopVM(ctx, gt, node, vmid); err != nil {
-			if IsMissingVMError(err) {
-				return nil
-			}
 			return err
 		}
 	}

@@ -362,7 +362,7 @@ func (h *PodsHandler) clonePreparedVMsIntoTemplates(
 	}
 
 	if err := group.Wait(); err != nil {
-		h.cleanupPublishClones(created)
+		h.cleanupPublishClones(ctx, created)
 		var reqErr *httpx.RequestError
 		if errors.As(err, &reqErr) {
 			return nil, reqErr

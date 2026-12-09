@@ -27,6 +27,8 @@ INSERT INTO pod_clone_claims (pod_id, user_principal_id, action, actor_principal
 SELECT sqlc.arg(pod_id), sqlc.arg(user_principal_id), sqlc.arg(action), sqlc.arg(actor_principal_id)
 FROM pod_lock
 WHERE NOT EXISTS (SELECT 1 FROM conflicting_claim)
+  AND NOT EXISTS (SELECT 1 FROM pod_operations op
+                  WHERE op.scope = 'clone/' || sqlc.arg(pod_id)::uuid::text || '/' || sqlc.arg(user_principal_id)::uuid::text)
 RETURNING pod_id, user_principal_id, action, actor_principal_id, claimed_at;
 
 -- name: GetConflictingClonedPodForPrincipalByPodID :one

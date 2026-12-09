@@ -1,6 +1,6 @@
 # Kamino
 
-Kamino is a small internal VM-management application for ~100 users that wraps Proxmox with an inventory model, Discord-like ACLs/roles, request workflows, pod publishing/cloning, VNC console access, and a configurable principal provider (Active Directory or Proxmox). Postgres is the source of truth; Proxmox is mirrored and reconciled against it on startup and during operation.
+Kamino is a small internal VM-management application for ~100 users that wraps Proxmox with an inventory model, Discord-like ACLs/roles, request workflows, pod publishing/cloning, VNC console access, and a configurable principal provider (Active Directory or Proxmox). Kamino stores its access rules and workflows in Postgres and refreshes inventory and identity from their respective providers.
 
 ## Stack
 
@@ -151,7 +151,7 @@ dedicated dev VM/workstation (bun run dev, hot reload)
   calls the reusable API and web validation first and publishes dev images only
   when both pass. Larger changes may use pull requests into `development`.
 - Do not run the hot-reload API and the Kubernetes dev API concurrently against
-  the same Proxmox scope; the startup mirror reconciliation runs in both.
+  the same Kamino database. Both processes would attempt to recover the same operations.
 
 ## Kubernetes / Argo CD
 
@@ -237,11 +237,10 @@ and default/personal assignments are stored in Postgres and managed from
 **Admin → SDN → Pod Clone Targets**. A new installation starts without clone
 targets; create and assign them before enabling the corresponding workflows.
 
-On startup, Kamino clears persisted pod clone/reclone/delete claims left by the
-previous API process so interrupted pods can be retried or deleted immediately.
-This recovery relies on the documented single-API-replica deployment model and
-does not cancel Proxmox tasks that survived the process restart; allow those
-tasks to settle before retrying if Proxmox still reports them as running.
+Interrupted pod operations retain their member checkpoints and reservations.
+Administrators can review them on the published pods page. Check the recorded
+VMIDs, identities and Proxmox tasks, reconcile any partial resources, and
+resolve the review before retrying. Recovery assumes a single API replica.
 
 ### VMID allocation ranges
 
@@ -344,31 +343,29 @@ pod's allocation tag only to a newly added NIC.
 
 ## Operations
 
-### Source of truth
+### Resource ownership
 
-Postgres is the source of truth for all Kamino state. Proxmox is treated as an external resource that Kamino mirrors and reconciles against. When a discrepancy is found, Kamino updates Proxmox to match the database, not the other way around.
+| Owner | Authoritative data | How Kamino uses it |
+|---|---|---|
+| Proxmox | Guest identity, location, configuration, template flag, pool membership, networks and tasks | API mutations go to Proxmox. Inventory sync reads observed state into Postgres. Power and network availability come from Proxmox. |
+| Configured principal provider | Users, groups, profile data, enabled status and membership | Kamino refreshes the local directory from Active Directory or Proxmox and checks local authorization against active principals. |
+| Kamino (Postgres) | Inventory folders, ACLs, folder-to-pool bindings, pod catalog and membership, clone targets, reservations, approvals, request events and audit history | Local joins connect these records to the provider resources they depend on. |
 
-### Startup sequence
+### Inventory synchronization and placement
 
-On startup the API performs these steps in order:
+Startup (when enabled), the deployment’s 30-minute CronJob and the administrator’s **Sync All** use the same inventory importer. It reads guest configurations, compares identity, and updates the local projection. A verified migration keeps the same inventory item and ACLs. An identity conflict blocks automatic rebinding. Missing guests with local dependencies remain available for review. Removal requires both an absent guest configuration and confirmation that the VMID is absent cluster-wide. An incomplete scan preserves uncertain records.
 
-1. Connect to Postgres and initialize the query layer.
-2. Connect to Proxmox and verify API access.
-3. Run the same Sync All operation as the Proxmox Sync admin page, unless `PROXMOX_INITIAL_SYNC_ENABLED` is `false`. This applies every current addition and update, then removes stale inventory items that have no deletion blockers. Blocked removals are skipped, and removals are suppressed when Proxmox unexpectedly reports zero VMs.
-4. Run principal sync for the configured provider (`active_directory` or `proxmox`), unless `PRINCIPAL_INITIAL_SYNC_ENABLED` is `false`. Proxmox mode authenticates users through Proxmox `/access/ticket`, then issues Kamino JWT/session cookies. Kamino never stores user Proxmox tickets or passwords and continues using the configured Proxmox API token for inventory and VM operations.
-5. Start event notifiers (inventory, VM status, requests).
-6. Reconcile Proxmox mirror state against the database. This step is not controlled by `PROXMOX_INITIAL_SYNC_ENABLED`.
-7. Bootstrap admin group ACLs from `PRINCIPAL_BOOTSTRAP_ADMIN_GROUP` when configured.
-8. Normalize permission inheritance across the inventory tree.
-9. Register HTTP routes and begin serving.
+An inventory folder controls ACL inheritance. An administrator can bind a folder to an existing Proxmox pool or explicitly create its suggested pool. New guests provisioned in that folder use the closest bound ancestor. Newly discovered guests enter the folder explicitly bound to their observed pool, or the inventory root when none matches. Later changes to a guest’s pool update the observation and preserve its local parent. If a standalone create or clone succeeds and its inventory write fails, Sync All can rediscover the guest. Check its folder and inherited permissions after recovery. Folder renames and moves affect the local tree. Folder deletion may remove a pool explicitly created for that folder once empty. An externally supplied pool is retained.
 
-### Active Directory principal sync scope
+The SDN page shows configured and running VNets. Saving stages a provider change. Applying waits for the Proxmox reload task. Provisioning uses the running network configuration.
 
-When `PRINCIPAL_PROVIDER=active_directory`, startup, manual (`POST /api/v1/principals/sync`), and the deployment's mandatory 30-minute principal sync search only the two configured OU subtrees: every user under `LDAP_USER_OU` and every group under `LDAP_GROUP_OU`. Kamino principals returned by a provider outside those subtrees are treated as stale: a successful sync deletes their principal rows and memberships. Verify `LDAP_USER_OU` and `LDAP_GROUP_OU` point at the intended subtrees before enabling or rolling out AD sync in production; principals previously imported from outside those OUs are removed on the next successful sync.
+### Principal synchronization
 
-### Mirror reconcile and pool structure
+The selected provider is refreshed at startup when enabled, by the deployment’s 30-minute CronJob, and from the administrator’s principal sync. Active Directory searches users under `LDAP_USER_OU` and groups under `LDAP_GROUP_OU`. A complete sync retires principals that have disappeared from the configured scope, clears their active memberships and revokes access. Historical references keep the original Kamino principal ID. A later account using the same external name receives a new Kamino identity after retirement.
 
-During step 6, Kamino compares its database state with Proxmox. The only pool write the reconcile performs is creating a Proxmox pool for a database folder that doesn't have one yet (e.g. a newly created pod folder) — it never updates an existing pool's comment and never deletes a pool. Proxmox Sync All creates the inventory folder path needed for an added or moved VM. It runs at startup, every 30 minutes in the deployment, and when an administrator presses **Sync All**. The only path that removes a Proxmox pool is explicitly deleting the pod/folder that owns it in Kamino, which deletes that specific pool as part of the same request.
+### Operation recovery
+
+Kamino records an approved inventory request and checkpoints its accepted Proxmox task ID. After interruption it checks the recorded task and reports **Outcome unconfirmed** when it cannot establish the result. It checks outstanding task IDs again without replaying the action. For pod recovery, inspect the member checkpoints and running resources before resolving an interrupted operation.
 
 ### Pod router prerequisites
 

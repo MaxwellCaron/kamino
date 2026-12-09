@@ -7,7 +7,7 @@ import (
 
 const RootFolderName = "Proxmox"
 
-const RootFolderDescription = "Imported Proxmox inventory. Folders represent Proxmox resource pools."
+const RootFolderDescription = "Inventory of Proxmox guests managed through Kamino."
 
 func FindManagedRootFolderID(rows []database.GetAllInventoryItemsRow) *uuid.UUID {
 	var (

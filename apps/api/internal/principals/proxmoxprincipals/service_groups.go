@@ -23,6 +23,9 @@ func (s *Service) CreateGroup(ctx context.Context, name, description string) (uu
 	if err := ValidateProxmoxGroupID(name); err != nil {
 		return uuid.Nil, err
 	}
+	if err := s.ensureNameAvailable(ctx, name); err != nil {
+		return uuid.Nil, err
+	}
 	if err := s.client.CreateAccessGroup(ctx, name, description); err != nil {
 		return uuid.Nil, err
 	}
@@ -47,10 +50,16 @@ func (s *Service) UpdateGroup(ctx context.Context, id uuid.UUID, name, descripti
 	if err := s.client.UpdateAccessGroup(ctx, p.ExternalID, description); err != nil {
 		return err
 	}
-	return q.UpdatePrincipalDescription(ctx, database.UpdatePrincipalDescriptionParams{
-		Description: &description,
-		ID:          id,
-	})
+	groups, err := s.client.ListAccessGroups(ctx)
+	if err != nil {
+		return err
+	}
+	for _, group := range groups {
+		if group.GroupID == p.ExternalID {
+			return principals.UpdateProfile(ctx, q, id, group.GroupID, "", group.Comment)
+		}
+	}
+	return principals.ErrPrincipalNotFound
 }
 
 func (s *Service) DeleteGroup(ctx context.Context, id uuid.UUID) error {
@@ -68,7 +77,7 @@ func (s *Service) DeleteGroup(ctx context.Context, id uuid.UUID) error {
 	if err := s.client.DeleteAccessGroup(ctx, p.ExternalID); err != nil {
 		return err
 	}
-	return q.DeletePrincipal(ctx, id)
+	return q.RetirePrincipal(ctx, id)
 }
 
 func (s *Service) GetGroupMembers(ctx context.Context, groupID uuid.UUID) ([]database.GetGroupMembersRow, error) {
@@ -146,21 +155,8 @@ func (s *Service) updateUserGroups(
 			continue
 		}
 
-		if add {
-			if err := q.InsertGroupMembership(ctx, database.InsertGroupMembershipParams{
-				GroupID:  groupID,
-				MemberID: memberID,
-			}); err != nil {
-				return failed, fmt.Errorf("persist added group membership: %w", err)
-			}
-			continue
-		}
-
-		if err := q.DeleteGroupMembership(ctx, database.DeleteGroupMembershipParams{
-			GroupID:  groupID,
-			MemberID: memberID,
-		}); err != nil {
-			return failed, fmt.Errorf("persist removed group membership: %w", err)
+		if err := principals.StoreMembership(ctx, s.db, groupID, memberID, add); err != nil {
+			return failed, fmt.Errorf("persist membership change: %w", err)
 		}
 	}
 

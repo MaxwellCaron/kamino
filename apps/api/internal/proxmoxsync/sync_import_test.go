@@ -35,7 +35,7 @@ func TestImportVMConfigErrorsAreReadOnlyAndImmediate(t *testing.T) {
 			}))
 			defer server.Close()
 			importer := NewInventoryImporter(nil, proxmox.NewHTTPTestClient(server))
-			err := importer.importVM(context.Background(), uuid.New(), "node1", 334, proxmox.GuestQEMU)
+			err := observeGuest(importer, context.Background(), uuid.New(), "node1", 334)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("unexpected error: %v", err)
 			}

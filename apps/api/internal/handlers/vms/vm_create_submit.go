@@ -218,8 +218,8 @@ func (h *VMCreateHandler) CreateVM(c *gin.Context) {
 		return
 	}
 
-	if err := h.PX.SyncVMPoolMembership(c.Request.Context(), targetNode, vmid, placement.PoolID, placement.Path); err != nil {
-		cleanupProxmoxVM(c.Request.Context(), h.PX, targetNode, vmid, "created VM pool sync failure")
+	if err := h.PX.SyncVMPoolMembership(c.Request.Context(), targetNode, vmid, placement.PoolID); err != nil {
+		cleanupProxmoxVM(c.Request.Context(), h.PX, targetNode, vmid, upstreamUUID, "created VM pool sync failure")
 		httpx.WriteLoggedError(c, http.StatusBadGateway, "failed to sync VM pool membership", "sync vm pool membership", err)
 		return
 	}
@@ -230,10 +230,10 @@ func (h *VMCreateHandler) CreateVM(c *gin.Context) {
 		targetNode,
 		vmid,
 		proxmox.GuestQEMU,
+		upstreamUUID,
 	)
 	if err != nil {
-		cleanupProxmoxVM(c.Request.Context(), h.PX, targetNode, vmid, "created VM inventory sync failure")
-		httpx.WriteLoggedError(c, http.StatusInternalServerError, "vm created in Proxmox but failed to sync inventory metadata", "sync created vm inventory metadata", err)
+		httpx.WriteLoggedError(c, http.StatusInternalServerError, fmt.Sprintf("Proxmox created VM %d on %s. Inventory refresh is pending. Run Proxmox Sync before retrying.", vmid, targetNode), "sync created vm inventory metadata", err)
 		return
 	}
 

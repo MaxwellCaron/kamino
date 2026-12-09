@@ -6,14 +6,12 @@ import (
 	"github.com/MaxwellCaron/kamino/internal/audit"
 	"github.com/MaxwellCaron/kamino/internal/authorization"
 	"github.com/MaxwellCaron/kamino/internal/handlers/httpx"
-	"github.com/MaxwellCaron/kamino/internal/inventory"
 	"github.com/MaxwellCaron/kamino/internal/proxmoxsync"
 	"github.com/gin-gonic/gin"
 )
 
 type ProxmoxSyncHandler struct {
 	Importer *proxmoxsync.InventoryImporter
-	Service  *inventory.Service
 	Authz    *authorization.Service
 	Audit    *audit.Service
 }
@@ -74,8 +72,6 @@ func (h *ProxmoxSyncHandler) Apply(c *gin.Context) {
 		httpx.WriteLoggedError(c, http.StatusInternalServerError, "sync apply failed", "apply proxmox sync", err)
 		return
 	}
-
-	h.Service.NotifyInventoryTreeChanged(ctx)
 
 	resp := syncApplyResponse{Results: results}
 	for _, r := range results {

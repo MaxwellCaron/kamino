@@ -12,7 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const createAuthSession = `-- name: CreateAuthSession :exec
+const createAuthSession = `-- name: CreateAuthSession :execrows
 INSERT INTO auth_sessions (
     id,
     principal_id,
@@ -22,7 +22,13 @@ INSERT INTO auth_sessions (
     ip_address,
     expires_at
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+SELECT $1, $2::uuid, $3, $4,
+       $5, $6, $7
+FROM (
+    SELECT p.id FROM principals p
+    WHERE p.id = $2 AND p.retired_at IS NULL AND p.status IS TRUE AND p.principal_type = 'user'
+    FOR SHARE
+) AS active
 `
 
 type CreateAuthSessionParams struct {
@@ -35,8 +41,8 @@ type CreateAuthSessionParams struct {
 	ExpiresAt   pgtype.Timestamptz `json:"expires_at"`
 }
 
-func (q *Queries) CreateAuthSession(ctx context.Context, arg CreateAuthSessionParams) error {
-	_, err := q.db.Exec(ctx, createAuthSession,
+func (q *Queries) CreateAuthSession(ctx context.Context, arg CreateAuthSessionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, createAuthSession,
 		arg.ID,
 		arg.PrincipalID,
 		arg.TokenHash,
@@ -45,7 +51,10 @@ func (q *Queries) CreateAuthSession(ctx context.Context, arg CreateAuthSessionPa
 		arg.IpAddress,
 		arg.ExpiresAt,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const deleteExpiredAuthSessions = `-- name: DeleteExpiredAuthSessions :execrows
@@ -76,6 +85,8 @@ SELECT
     revoked_at
 FROM auth_sessions
 WHERE token_hash = $1
+  AND EXISTS (SELECT 1 FROM principals p WHERE p.id = auth_sessions.principal_id
+              AND p.status IS TRUE AND p.retired_at IS NULL FOR SHARE)
 FOR UPDATE
 `
 
@@ -102,10 +113,12 @@ const isAuthSessionActive = `-- name: IsAuthSessionActive :one
 SELECT EXISTS (
     SELECT 1
     FROM auth_sessions
-    WHERE id = $1
-      AND principal_id = $2
+    WHERE auth_sessions.id = $1
+      AND auth_sessions.principal_id = $2
       AND revoked_at IS NULL
       AND expires_at > now()
+      AND EXISTS (SELECT 1 FROM principals p WHERE p.id = auth_sessions.principal_id
+                  AND p.status IS TRUE AND p.retired_at IS NULL)
 ) AS active
 `
 
@@ -132,6 +145,8 @@ SELECT EXISTS (
       AND anchor.principal_id = $2
       AND active.revoked_at IS NULL
       AND active.expires_at > now()
+      AND EXISTS (SELECT 1 FROM principals p WHERE p.id = active.principal_id
+                  AND p.status IS TRUE AND p.retired_at IS NULL)
 ) AS active
 `
 

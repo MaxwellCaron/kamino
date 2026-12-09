@@ -823,10 +823,13 @@ func (f *fakeVMCreateProxmox) CreateVM(ctx context.Context, node string, params 
 	return f.createVM(ctx, node, params)
 }
 
-func (f *fakeVMCreateProxmox) SyncVMPoolMembership(_ context.Context, _ string, _ int, _ string, _ []string) error {
+func (f *fakeVMCreateProxmox) SyncVMPoolMembership(_ context.Context, _ string, _ int, _ string) error {
 	panic("fakeVMCreateProxmox: SyncVMPoolMembership not configured for this test")
 }
 
+func (f *fakeVMCreateProxmox) GetVMIdentity(context.Context, proxmox.GuestType, string, int) (*proxmox.VMIdentity, error) {
+	panic("unexpected identity lookup")
+}
 func (f *fakeVMCreateProxmox) DeleteVM(_ context.Context, _ proxmox.GuestType, _ string, _ int) error {
 	panic("fakeVMCreateProxmox: DeleteVM not configured for this test")
 }

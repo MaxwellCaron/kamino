@@ -38,7 +38,7 @@ func (s *Service) CreateUser(ctx context.Context, username, password, descriptio
 		database.PrincipalTypeUser,
 		createdUser.SID,
 		createdUser.Username,
-		description,
+		createdUser.Description,
 		createdUser.CreatedAt,
 	)
 }
@@ -64,37 +64,14 @@ func (s *Service) UpdateUser(ctx context.Context, id uuid.UUID, username, fullNa
 		return err
 	}
 
-	providerID, err := s.getProviderID(ctx)
+	observed, err := s.client.FetchUserByDN(ctx, dn)
 	if err != nil {
 		return err
 	}
-
-	_, err = q.UpsertPrincipal(ctx, database.UpsertPrincipalParams{
-		ProviderID:    providerID,
-		PrincipalType: p.PrincipalType,
-		ExternalID:    p.ExternalID,
-		Name:          &username,
-	})
-	if err != nil {
-		return err
+	if observed == nil || observed.SID != p.ExternalID {
+		return principals.ErrPrincipalNotFound
 	}
-
-	if err := q.UpdatePrincipalDescription(ctx, database.UpdatePrincipalDescriptionParams{
-		Description: &description,
-		ID:          id,
-	}); err != nil {
-		return err
-	}
-
-	var fullNameValue *string
-	if normalizedFullName != "" {
-		fullNameValue = &normalizedFullName
-	}
-
-	return q.UpdatePrincipalFullName(ctx, database.UpdatePrincipalFullNameParams{
-		FullName: fullNameValue,
-		ID:       id,
-	})
+	return principals.UpdateProfile(ctx, q, id, observed.Username, observed.FullName, observed.Description)
 }
 
 func (s *Service) SetPassword(ctx context.Context, id uuid.UUID, password string) error {
@@ -153,7 +130,7 @@ func (s *Service) EnableUser(ctx context.Context, id uuid.UUID) error {
 		return err
 	}
 
-	return s.client.EnableUser(ctx, dn)
+	return s.client.SetUserEnabled(ctx, dn, true)
 }
 
 func (s *Service) DisableUser(ctx context.Context, id uuid.UUID) error {
@@ -168,7 +145,7 @@ func (s *Service) DisableUser(ctx context.Context, id uuid.UUID) error {
 		return err
 	}
 
-	return s.client.DisableUser(ctx, dn)
+	return s.client.SetUserEnabled(ctx, dn, false)
 }
 
 func (s *Service) DeleteUser(ctx context.Context, id uuid.UUID) error {
@@ -187,7 +164,7 @@ func (s *Service) DeleteUser(ctx context.Context, id uuid.UUID) error {
 	dn, err := s.lookupDN(ctx, p.ExternalID, "user")
 	if err != nil {
 		if errors.Is(err, principals.ErrPrincipalNotFound) {
-			return q.DeletePrincipal(ctx, id)
+			return q.RetirePrincipal(ctx, id)
 		}
 		return err
 	}
@@ -196,5 +173,5 @@ func (s *Service) DeleteUser(ctx context.Context, id uuid.UUID) error {
 		return err
 	}
 
-	return q.DeletePrincipal(ctx, id)
+	return q.RetirePrincipal(ctx, id)
 }

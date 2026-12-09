@@ -44,6 +44,8 @@ type ProvisionRouterRequest struct {
 }
 
 type Runtime interface {
+	BeginProvision(context.Context, uuid.UUID) (context.Context, func(), error)
+	SetProvisionFolder(context.Context, uuid.UUID) error
 	ResolveProvisionContext(ctx context.Context) (ProvisionContext, error)
 	ProvisionRouter(ctx context.Context, req ProvisionRouterRequest) error
 	CleanupFailedProvision(ctx context.Context, folderID uuid.UUID)
@@ -51,7 +53,7 @@ type Runtime interface {
 
 type store interface {
 	GetPersonalPodByUser(ctx context.Context, userPrincipalID uuid.UUID) (database.PersonalPods, error)
-	GetPrincipalByID(ctx context.Context, id uuid.UUID) (database.GetPrincipalByIDRow, error)
+	GetActivePersonalPodOwner(ctx context.Context, id uuid.UUID) (database.GetActivePersonalPodOwnerRow, error)
 	InsertPersonalPod(ctx context.Context, params database.InsertPersonalPodParams) (database.InsertPersonalPodRow, error)
 }
 
@@ -119,7 +121,7 @@ func (s *Service) ProvisionPersonalPod(
 		return uuid.Nil, wrapError(KindInternal, "failed to check personal pod", "check existing personal pod", err)
 	}
 
-	principal, err := s.store.GetPrincipalByID(ctx, userPrincipalID)
+	principal, err := s.store.GetActivePersonalPodOwner(ctx, userPrincipalID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return uuid.Nil, newError(KindNotFound, "principal not found")
@@ -152,11 +154,19 @@ func (s *Service) ProvisionPersonalPod(
 		return uuid.Nil, newError(KindConflict, "personal pod folder already exists")
 	}
 
+	ctx, finishReview, err := s.runtime.BeginProvision(ctx, userPrincipalID)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	defer finishReview()
 	folderID, err := s.inventory.CreateFolder(ctx, provisionCtx.RootFolderID, folderName)
 	if err != nil {
 		return uuid.Nil, mapInventoryError(err)
 	}
 
+	if err := s.runtime.SetProvisionFolder(ctx, folderID); err != nil {
+		return uuid.Nil, err
+	}
 	recordFailure := func(failure error) {
 		if failure == nil || s.audit == nil {
 			return
@@ -272,8 +282,8 @@ func (s pgStore) GetPersonalPodByUser(ctx context.Context, userPrincipalID uuid.
 	return database.New(s.pool).GetPersonalPodByUser(ctx, userPrincipalID)
 }
 
-func (s pgStore) GetPrincipalByID(ctx context.Context, id uuid.UUID) (database.GetPrincipalByIDRow, error) {
-	return database.New(s.pool).GetPrincipalByID(ctx, id)
+func (s pgStore) GetActivePersonalPodOwner(ctx context.Context, id uuid.UUID) (database.GetActivePersonalPodOwnerRow, error) {
+	return database.New(s.pool).GetActivePersonalPodOwner(ctx, id)
 }
 
 // InsertPersonalPod holds the pod-network allocation lock so concurrent provisions can't race for a number.

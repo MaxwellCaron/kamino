@@ -2,6 +2,7 @@ package proxmox
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -117,10 +118,33 @@ func (c *Client) AuthenticateTicket(
 	return TicketAuthResult{UserID: authenticatedUserID}, nil
 }
 
+// Access lists can succeed while omitting entries outside the token's ACLs.
+func (c *Client) CheckPrincipalListAccess(ctx context.Context, group string) error {
+	path := "/access/groups"
+	if group != "" {
+		path += "/" + group
+	}
+	var resp apiResponse[map[string]map[string]json.RawMessage]
+	if err := c.get(ctx, "/api2/json/access/permissions?path="+url.QueryEscape(path), &resp); err != nil {
+		return err
+	}
+	privs := resp.Data[path]
+	_, audit := privs["Sys.Audit"]
+	_, modify := privs["User.Modify"]
+	_, allocate := privs["Group.Allocate"]
+	if !audit && !modify && !(group != "" && allocate) {
+		return fmt.Errorf("cannot confirm complete principal listing at %s", path)
+	}
+	return nil
+}
+
 func (c *Client) ListAccessUsers(ctx context.Context) ([]AccessUser, error) {
 	var resp apiResponse[[]AccessUser]
 	if err := c.get(ctx, "/api2/json/access/users?full=1", &resp); err != nil {
 		return nil, fmt.Errorf("list access users: %w", err)
+	}
+	if resp.Data == nil {
+		return nil, fmt.Errorf("missing Proxmox users listing")
 	}
 	return resp.Data, nil
 }
@@ -129,6 +153,9 @@ func (c *Client) ListAccessGroups(ctx context.Context) ([]AccessGroup, error) {
 	var resp apiResponse[[]AccessGroup]
 	if err := c.get(ctx, "/api2/json/access/groups", &resp); err != nil {
 		return nil, fmt.Errorf("list access groups: %w", err)
+	}
+	if resp.Data == nil {
+		return nil, fmt.Errorf("missing Proxmox groups listing")
 	}
 	return resp.Data, nil
 }
@@ -151,17 +178,26 @@ func (c *Client) CreateAccessUser(ctx context.Context, userid, comment string, e
 	return nil
 }
 
-func (c *Client) UpdateAccessUser(
-	ctx context.Context,
-	userid, comment string,
-	enabled *bool,
-) error {
+type AccessUserUpdate struct {
+	Comment   *string
+	FirstName *string
+	LastName  *string
+	Enabled   *bool
+}
+
+func (c *Client) UpdateAccessUser(ctx context.Context, userid string, update AccessUserUpdate) error {
 	form := map[string]string{}
-	if comment != "" {
-		form["comment"] = comment
+	if update.Comment != nil {
+		form["comment"] = *update.Comment
 	}
-	if enabled != nil {
-		if *enabled {
+	if update.FirstName != nil {
+		form["firstname"] = *update.FirstName
+	}
+	if update.LastName != nil {
+		form["lastname"] = *update.LastName
+	}
+	if update.Enabled != nil {
+		if *update.Enabled {
 			form["enable"] = "1"
 		} else {
 			form["enable"] = "0"
@@ -217,12 +253,7 @@ func (c *Client) CreateAccessGroup(ctx context.Context, groupid, comment string)
 }
 
 func (c *Client) UpdateAccessGroup(ctx context.Context, groupid, comment string) error {
-	form := map[string]string{}
-	if comment != "" {
-		form["comment"] = comment
-	}
-
-	return c.put(ctx, accessGroupPath(groupid), form, nil)
+	return c.put(ctx, accessGroupPath(groupid), map[string]string{"comment": comment}, nil)
 }
 
 func (c *Client) DeleteAccessGroup(ctx context.Context, groupid string) error {

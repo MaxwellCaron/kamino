@@ -136,3 +136,17 @@ func TestParseLXCNetworks(t *testing.T) {
 		t.Fatal("expected firewall enabled")
 	}
 }
+
+func TestContainerUIDIsIndependentOfLocator(t *testing.T) {
+	meta := "uid=abcdefghijklmnopqrstuvwxyz2345" // Deliberately malformed.
+	if _, _, err := containerIdentity(meta, 101); err == nil {
+		t.Fatal("accepted invalid provider UID")
+	}
+	meta = "rtime=1700000000000,uid=abcdefghijklmnopqrst"
+	first, stable, err := containerIdentity(meta, 101)
+	second, _, _ := containerIdentity(meta, 102)
+	replacement, _, _ := containerIdentity("uid=bcdefghijklmnopqrstu", 101)
+	if err != nil || !stable || first != second || first == replacement || first == lxcUpstreamUUID(101) {
+		t.Fatalf("unexpected container identity: %s, %v, %v", first, stable, err)
+	}
+}

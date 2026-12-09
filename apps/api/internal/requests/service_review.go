@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/MaxwellCaron/kamino/database"
+	"github.com/MaxwellCaron/kamino/internal/proxmox"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -41,6 +42,10 @@ func (s *Service) ApproveRequest(
 	}
 	if !canReviewRequestKind(reviewerPermissions, locked.Kind) {
 		return database.GetRequestByIDRow{}, nil, ErrRequestForbidden
+	}
+
+	if err := lockActiveRequester(ctx, q, locked.RequesterPrincipalID); err != nil {
+		return database.GetRequestByIDRow{}, nil, err
 	}
 
 	releaseClaim, claimErr := s.acquireInventoryRequestClaim(ctx, locked, reviewerPrincipalID)
@@ -84,6 +89,10 @@ func (s *Service) ApproveRequest(
 		return database.GetRequestByIDRow{}, nil, err
 	}
 
+	// Publish ownership before the SQL transition becomes visible to recovery.
+	s.activeExecutions.Store(requestID, struct{}{})
+	defer s.activeExecutions.Delete(requestID)
+
 	if err := tx.Commit(ctx); err != nil {
 		return database.GetRequestByIDRow{}, nil, err
 	}
@@ -102,14 +111,22 @@ func (s *Service) ApproveRequest(
 	))
 
 	execCtx := context.WithoutCancel(ctx)
-	if executeErr := s.executeApprovedRequest(execCtx, locked); executeErr != nil {
-		if err := s.markExecutionFailed(execCtx, locked, reviewerPrincipalID, executeErr.Error()); err != nil {
-			return database.GetRequestByIDRow{}, nil, err
-		}
-	} else {
-		if err := s.markExecuted(execCtx, locked, reviewerPrincipalID); err != nil {
-			return database.GetRequestByIDRow{}, nil, err
-		}
+	if locked.Family == database.RequestFamilyInventory {
+		execCtx = proxmox.WithTaskObserver(execCtx, func(ctx context.Context, task proxmox.Task) error {
+			_, err := database.New(s.db).RecordRequestTask(ctx, database.RecordRequestTaskParams{
+				ID:       requestID,
+				TaskNode: &task.Node,
+				TaskUpid: &task.UPID,
+			})
+			return err
+		})
+	}
+	result := s.executeApprovedRequest(execCtx, locked)
+	if err := s.recordExecutionOutcome(
+		execCtx, requestID, locked.RequesterPrincipalID, locked.Kind,
+		locked.InventoryItemID, &reviewerPrincipalID, database.RequestStatusExecuting, result,
+	); err != nil {
+		return database.GetRequestByIDRow{}, nil, err
 	}
 
 	return s.GetRequest(ctx, reviewerPrincipalID, approved.ID)

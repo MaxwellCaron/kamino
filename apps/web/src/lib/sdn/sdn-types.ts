@@ -1,4 +1,5 @@
 export type ApiVNet = {
+  activation?: "applied" | "staged" | "pending_delete"
   vnet: string
   zone: string
   tag?: number
@@ -31,3 +32,9 @@ export type ApiCreateVNetsResponse = {
   created: Array<string>
   failed: Array<ApiCreateVNetFailure>
 }
+
+export const vnetActivationLabels = {
+  applied: "Applied",
+  staged: "Staged",
+  pending_delete: "Pending deletion",
+} as const

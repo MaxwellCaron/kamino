@@ -179,7 +179,7 @@ func (store *fakeSessionStore) execQuery(sql string, args ...any) (pgconn.Comman
 		}
 		store.byHash[row.tokenHash] = &row
 		store.byID[row.id] = &row
-		return pgconn.CommandTag{}, nil
+		return pgconn.NewCommandTag("INSERT 0 1"), nil
 	case strings.Contains(sql, "UPDATE auth_sessions") && strings.Contains(sql, "replaced_by_session_id"):
 		id := args[0].(uuid.UUID)
 		replacedBy, _ := args[1].(*uuid.UUID)

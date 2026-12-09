@@ -81,8 +81,9 @@ func toFullAccessInventoryRows(
 			CpuCount:           row.CpuCount,
 			MemoryMb:           row.MemoryMb,
 			DiskGb:             row.DiskGb,
-			AllowedMask:        int64(authorization.FullAccessMask),
-			DeniedMask:         0,
+			ObservationStatus:  row.ObservationStatus, LastSeenAt: row.LastSeenAt, ObservedPoolID: row.ObservedPoolID,
+			AllowedMask: int64(authorization.FullAccessMask),
+			DeniedMask:  0,
 		})
 	}
 
@@ -172,7 +173,8 @@ func fullAccessInventoryItem(row database.GetInventoryItemByIDRow) database.GetI
 		CpuCount:           row.CpuCount,
 		MemoryMb:           row.MemoryMb,
 		DiskGb:             row.DiskGb,
-		AllowedMask:        int64(authorization.FullAccessMask),
-		DeniedMask:         0,
+		ObservationStatus:  row.ObservationStatus, LastSeenAt: row.LastSeenAt, ObservedPoolID: row.ObservedPoolID,
+		AllowedMask: int64(authorization.FullAccessMask),
+		DeniedMask:  0,
 	}
 }

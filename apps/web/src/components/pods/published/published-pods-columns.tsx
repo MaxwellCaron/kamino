@@ -19,10 +19,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@workspace/ui/components/dropdown-menu"
-import type {
-  PodStatus,
-  PublishedPodCatalogEntry,
-} from "@/lib/pods/pod-types"
+import type { PodStatus, PublishedPodCatalogEntry } from "@/lib/pods/pod-types"
 import {
   PublishedPodClonesDisclosureButton,
   PublishedPodManagerCloneMenuItem,
@@ -125,6 +122,11 @@ export function getPublishedPodsColumns({
               <div className="flex items-center gap-2">
                 <span className="truncate font-medium">{pod.title}</span>
                 <PublishedPodStatusBadge status={pod.status} />
+                {pod.templates_unavailable && (
+                  <span className="text-xs text-muted-foreground">
+                    Template unavailable
+                  </span>
+                )}
               </div>
               <span className="truncate text-xs text-muted-foreground">
                 {pod.slug}
@@ -300,7 +302,7 @@ export function getPublishedPodsColumns({
                   <DropdownMenuLabel>Clones</DropdownMenuLabel>
                   <PublishedPodManagerCloneMenuItem
                     pod={pod}
-                    disabled={managerClonePending}
+                    disabled={managerClonePending || pod.templates_unavailable}
                     onManagerClone={onManagerClone}
                   />
                   {POD_CLONE_ACTIONS.map((action) => {

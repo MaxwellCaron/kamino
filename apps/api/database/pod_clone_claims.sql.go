@@ -37,6 +37,8 @@ INSERT INTO pod_clone_claims (pod_id, user_principal_id, action, actor_principal
 SELECT $1, $2, $3, $4
 FROM pod_lock
 WHERE NOT EXISTS (SELECT 1 FROM conflicting_claim)
+  AND NOT EXISTS (SELECT 1 FROM pod_operations op
+                  WHERE op.scope = 'clone/' || $1::uuid::text || '/' || $2::uuid::text)
 RETURNING pod_id, user_principal_id, action, actor_principal_id, claimed_at
 `
 

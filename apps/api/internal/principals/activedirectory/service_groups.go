@@ -22,7 +22,7 @@ func (s *Service) CreateGroup(ctx context.Context, name, description string) (uu
 		return uuid.Nil, err
 	}
 
-	createdGroup, err := s.client.CreateGroup(ctx, name)
+	createdGroup, err := s.client.CreateGroup(ctx, name, description)
 	if err != nil {
 		return uuid.Nil, err
 	}
@@ -32,7 +32,7 @@ func (s *Service) CreateGroup(ctx context.Context, name, description string) (uu
 		database.PrincipalTypeGroup,
 		createdGroup.SID,
 		createdGroup.Name,
-		description,
+		createdGroup.Description,
 		createdGroup.CreatedAt,
 	)
 }
@@ -49,29 +49,18 @@ func (s *Service) UpdateGroup(ctx context.Context, id uuid.UUID, name, descripti
 		return err
 	}
 
-	if err := s.client.UpdateGroup(ctx, dn, name); err != nil {
+	if err := s.client.UpdateGroup(ctx, dn, name, description); err != nil {
 		return err
 	}
 
-	providerID, err := s.getProviderID(ctx)
+	observed, err := s.client.FetchGroupByDN(ctx, dn)
 	if err != nil {
 		return err
 	}
-
-	_, err = q.UpsertPrincipal(ctx, database.UpsertPrincipalParams{
-		ProviderID:    providerID,
-		PrincipalType: p.PrincipalType,
-		ExternalID:    p.ExternalID,
-		Name:          &name,
-	})
-	if err != nil {
-		return err
+	if observed == nil || observed.SID != p.ExternalID {
+		return principals.ErrPrincipalNotFound
 	}
-
-	return q.UpdatePrincipalDescription(ctx, database.UpdatePrincipalDescriptionParams{
-		Description: &description,
-		ID:          id,
-	})
+	return principals.UpdateProfile(ctx, q, id, observed.Name, "", observed.Description)
 }
 
 func (s *Service) DeleteGroup(ctx context.Context, id uuid.UUID) error {
@@ -90,7 +79,7 @@ func (s *Service) DeleteGroup(ctx context.Context, id uuid.UUID) error {
 	dn, err := s.lookupDN(ctx, p.ExternalID, "group")
 	if err != nil {
 		if errors.Is(err, principals.ErrPrincipalNotFound) {
-			return q.DeletePrincipal(ctx, id)
+			return q.RetirePrincipal(ctx, id)
 		}
 		return err
 	}
@@ -99,5 +88,5 @@ func (s *Service) DeleteGroup(ctx context.Context, id uuid.UUID) error {
 		return err
 	}
 
-	return q.DeletePrincipal(ctx, id)
+	return q.RetirePrincipal(ctx, id)
 }

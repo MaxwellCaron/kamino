@@ -71,6 +71,8 @@ func (h *RequestsHandler) writeRequestActionResponse(
 			errorMessage := "action failed"
 			if errors.Is(err, requestqueue.ErrRequestNotFound) {
 				errorMessage = "request not found"
+			} else if errors.Is(err, requestqueue.ErrRequestInactive) {
+				errorMessage = err.Error()
 			} else if errors.Is(err, requestqueue.ErrRequestNotPending) {
 				errorMessage = "request is not pending"
 			} else if errors.Is(err, requestqueue.ErrRequestForbidden) {

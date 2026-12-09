@@ -2,9 +2,11 @@ package sdn
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/MaxwellCaron/kamino/internal/audit"
@@ -225,6 +227,7 @@ func TestUpdateVNetApplyStages(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
 		query       string
+		applyFails  bool
 		saveFails   bool
 		forbidden   bool
 		wantStatus  int
@@ -234,12 +237,21 @@ func TestUpdateVNetApplyStages(t *testing.T) {
 		{name: "default applies", wantStatus: http.StatusOK, wantUpdates: 1, wantApplies: 1},
 		{name: "staged edit skips apply", query: "?apply=false", wantStatus: http.StatusOK, wantUpdates: 1},
 		{name: "explicit apply", query: "?apply=true", wantStatus: http.StatusOK, wantUpdates: 1, wantApplies: 1},
+		{name: "failed activation preserves stage", applyFails: true, wantStatus: http.StatusBadGateway, wantUpdates: 1, wantApplies: 1},
 		{name: "failed save skips apply", saveFails: true, wantStatus: http.StatusBadGateway, wantUpdates: 1},
 		{name: "nonadmin cannot stage", query: "?apply=false", forbidden: true, wantStatus: http.StatusForbidden},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			updates, applies := 0, 0
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api2/json/nodes/node1/tasks/UPID:node1:sdn/status" {
+					exit := "OK"
+					if tc.applyFails {
+						exit = "activation failed"
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]string{"status": "stopped", "exitstatus": exit}})
+					return
+				}
 				if r.Method != http.MethodPut {
 					t.Errorf("unexpected method: %s", r.Method)
 				}
@@ -252,6 +264,8 @@ func TestUpdateVNetApplyStages(t *testing.T) {
 					}
 				case "/api2/json/cluster/sdn":
 					applies++
+					_, _ = w.Write([]byte(`{"data":"UPID:node1:sdn"}`))
+					return
 
 				default:
 					t.Errorf("unexpected path: %s", r.URL.Path)
@@ -265,6 +279,9 @@ func TestUpdateVNetApplyStages(t *testing.T) {
 			router := handlertest.NewEngine(http.MethodPut, "/api/v1/sdn/vnets/:vnet", uuid.New(), handler.UpdateVNet)
 			response := handlertest.DoJSONRequest(router, http.MethodPut, "/api/v1/sdn/vnets/lab1"+tc.query, `{"zone":"zone1","tag":12}`)
 			handlertest.AssertStatus(t, response, tc.wantStatus)
+			if tc.applyFails && !strings.Contains(response.Body.String(), `"apply_status":"apply_failed"`) {
+				t.Fatalf("activation failure not reported: %s", response.Body.String())
+			}
 			if updates != tc.wantUpdates || applies != tc.wantApplies {
 				t.Fatalf("updates/applies = %d/%d, want %d/%d", updates, applies, tc.wantUpdates, tc.wantApplies)
 			}

@@ -67,7 +67,6 @@ func (h *VMHandler) collectVerifiedVMTargets(
 	itemIDs []uuid.UUID,
 	required authorization.Mask,
 	lock bool,
-	allowMissingUpstream bool,
 ) ([]vmactions.Target, bulkVMActionResponse) {
 	response := bulkVMActionResponse{
 		Succeeded: make([]string, 0, len(itemIDs)),
@@ -128,11 +127,10 @@ func (h *VMHandler) collectVerifiedVMTargets(
 	for _, pendingTarget := range pending {
 		pendingTarget := pendingTarget
 		group.Go(func() error {
-			target, reqErr := vmaccess.VerifyVMRecordIdentityForAction(
+			target, reqErr := vmaccess.VerifyVMRecordIdentity(
 				groupCtx,
 				h.PX,
 				pendingTarget.record,
-				allowMissingUpstream,
 			)
 			if reqErr != nil {
 				verifyErrors[pendingTarget.index] = reqErr

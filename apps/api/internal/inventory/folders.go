@@ -3,6 +3,7 @@ package inventory
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/MaxwellCaron/kamino/database"
 	"github.com/MaxwellCaron/kamino/internal/inventory/poolmapping"
@@ -20,26 +21,40 @@ const (
 	PurposeProxmoxRootFolderDescription          = poolmapping.RootFolderDescription
 )
 
-func (s *Service) DesiredPoolForFolder(ctx context.Context, folderID uuid.UUID) (string, *string, error) {
-	q := database.New(s.db)
-
-	item, err := q.GetInventoryItemByID(ctx, folderID)
+func (s *Service) SetFolderPoolBinding(ctx context.Context, folderID uuid.UUID, poolID *string, created bool) error {
+	_, err := database.New(s.db).SetFolderPoolBinding(ctx, database.SetFolderPoolBindingParams{FolderID: folderID, PoolID: poolID, CreatedPool: created})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil, ErrInventoryFolderNotFound
+		return ErrInventoryFolderNotFound
 	}
-	if err != nil {
-		return "", nil, err
+	if isUniqueViolation(err) {
+		return ErrPoolAlreadyBound
 	}
-	if item.Kind != database.InventoryItemKindFolder {
-		return "", nil, ErrInventoryItemNotFolder
+	if err == nil {
+		s.NotifyInventoryChanged(ctx, folderID)
 	}
-
-	rows, err := q.GetAllInventoryItems(ctx)
-	if err != nil {
-		return "", nil, err
-	}
-	return poolmapping.DesiredPoolForFolder(rows, folderID)
+	return err
 }
+
+func (s *Service) FolderPoolBinding(ctx context.Context, id uuid.UUID) (database.GetFolderPoolBindingRow, error) {
+	row, err := database.New(s.db).GetFolderPoolBinding(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return row, ErrInventoryFolderNotFound
+	}
+	return row, err
+}
+
+func (s *Service) EnsureFolderHasNoPodOperation(ctx context.Context, id uuid.UUID) error {
+	busy, err := database.New(s.db).FolderContainsPodOperation(ctx, id)
+	if err != nil {
+		return err
+	}
+	if busy {
+		return fmt.Errorf("%w: this folder contains an unfinished pod operation", ErrInventoryItemInUse)
+	}
+	return nil
+}
+
+var ErrPoolAlreadyBound = errors.New("Proxmox pool is already bound to another folder")
 
 func (s *Service) CreateFolder(ctx context.Context, parentID uuid.UUID, name string) (uuid.UUID, error) {
 	name = names.Normalize(name)

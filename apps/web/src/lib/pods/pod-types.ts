@@ -17,6 +17,7 @@ export type PodCreator = PodAudiencePrincipal
 
 // Public catalog list summary. Returned by GET /pods/catalog.
 export interface PodCatalogSummary {
+  templates_unavailable?: boolean
   id: UUID
   title: string
   slug: string
@@ -29,6 +30,7 @@ export interface PodCatalogSummary {
 
 // Public pod detail. Returned by GET /pods/catalog/:slug.
 export interface Pod {
+  templates_unavailable?: boolean
   id: UUID
   title: string
   slug: string
@@ -72,6 +74,7 @@ export interface PublishedPodTask {
 
 // Manager catalog/editing entry. Returned by /pods/published endpoints.
 export interface PublishedPodCatalogEntry {
+  templates_unavailable?: boolean
   id: UUID
   title: string
   slug: string
@@ -110,7 +113,8 @@ export interface PodVM {
   }
 }
 
-export type ClonedPodStatus = "running" | "stopped" | "partial"
+export type ClonedPodStatus =
+  "running" | "stopped" | "partial" | "busy" | "needs_review"
 
 export type PodPowerResult = {
   action: "start" | "shutdown"

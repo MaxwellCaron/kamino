@@ -18,6 +18,7 @@ import (
 )
 
 type syncAccessReader interface {
+	CheckPrincipalListAccess(ctx context.Context, group string) error
 	ListAccessUsers(ctx context.Context) ([]proxmox.AccessUser, error)
 	ListAccessGroups(ctx context.Context) ([]proxmox.AccessGroup, error)
 }
@@ -39,6 +40,15 @@ func principalCreatedAtParam(createdAt time.Time) pgtype.Timestamptz {
 func (s *Sync) Run(ctx context.Context) error {
 	log.Println("Starting Proxmox principal sync")
 
+	tx, err := principals.BeginSync(ctx, s.db)
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	if err := s.client.CheckPrincipalListAccess(ctx, ""); err != nil {
+		return err
+	}
 	groups, err := s.client.ListAccessGroups(ctx)
 	if err != nil {
 		return fmt.Errorf("fetching Proxmox groups: %w", err)
@@ -48,12 +58,6 @@ func (s *Sync) Run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("fetching Proxmox users: %w", err)
 	}
-
-	tx, err := s.db.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("begin tx: %w", err)
-	}
-	defer tx.Rollback(ctx)
 
 	q := database.New(tx)
 	providerID, err := ensureProvider(ctx, q)
@@ -69,7 +73,7 @@ func (s *Sync) Run(ctx context.Context) error {
 	for _, group := range groups {
 		groupID := strings.TrimSpace(group.GroupID)
 		if groupID == "" {
-			continue
+			return fmt.Errorf("incomplete Proxmox group entry")
 		}
 		name := groupID
 		id, err := q.UpsertSyncedPrincipal(ctx, database.UpsertSyncedPrincipalParams{
@@ -77,20 +81,12 @@ func (s *Sync) Run(ctx context.Context) error {
 			PrincipalType: database.PrincipalTypeGroup,
 			ExternalID:    groupID,
 			Name:          &name,
+			Description:   strings.TrimSpace(group.Comment),
+			Enabled:       true,
 			CreatedAt:     principalCreatedAtParam(now),
 		})
 		if err != nil {
 			return fmt.Errorf("upserting group %q: %w", groupID, err)
-		}
-		var description *string
-		if comment := strings.TrimSpace(group.Comment); comment != "" {
-			description = &comment
-		}
-		if err := q.UpdatePrincipalDescription(ctx, database.UpdatePrincipalDescriptionParams{
-			Description: description,
-			ID:          id,
-		}); err != nil {
-			return fmt.Errorf("updating group description %q: %w", groupID, err)
 		}
 		groupExternalToID[groupID] = id
 		keptExternalIDs = append(keptExternalIDs, groupID)
@@ -99,7 +95,7 @@ func (s *Sync) Run(ctx context.Context) error {
 	for _, user := range users {
 		userID := strings.TrimSpace(user.UserID)
 		if userID == "" {
-			continue
+			return fmt.Errorf("incomplete Proxmox user entry")
 		}
 		name := userID
 		id, err := q.UpsertSyncedPrincipal(ctx, database.UpsertSyncedPrincipalParams{
@@ -107,60 +103,39 @@ func (s *Sync) Run(ctx context.Context) error {
 			PrincipalType: database.PrincipalTypeUser,
 			ExternalID:    userID,
 			Name:          &name,
+			Description:   strings.TrimSpace(user.Comment),
+			FullName:      accessUserFullName(user.FirstName, user.LastName),
+			Enabled:       user.Enable == 1 && (user.Expire == 0 || int64(user.Expire) > now.Unix()),
 			CreatedAt:     principalCreatedAtParam(now),
 		})
 		if err != nil {
 			return fmt.Errorf("upserting user %q: %w", userID, err)
 		}
 
-		var description *string
-		if comment := strings.TrimSpace(user.Comment); comment != "" {
-			description = &comment
-		}
-		if err := q.UpdatePrincipalDescription(ctx, database.UpdatePrincipalDescriptionParams{
-			Description: description,
-			ID:          id,
-		}); err != nil {
-			return fmt.Errorf("updating user description %q: %w", userID, err)
-		}
-
-		fullName := accessUserFullName(user.FirstName, user.LastName)
-		normalizedFullName, err := principals.NormalizeFullName(fullName)
-		if err != nil {
-			return fmt.Errorf("normalizing full name for user %q: %w", userID, err)
-		}
-		var fullNameValue *string
-		if normalizedFullName != "" {
-			fullNameValue = &normalizedFullName
-		}
-		if err := q.UpdatePrincipalFullName(ctx, database.UpdatePrincipalFullNameParams{
-			FullName: fullNameValue,
-			ID:       id,
-		}); err != nil {
-			return fmt.Errorf("updating user full name %q: %w", userID, err)
-		}
-
-		userActive := user.Enable == 1
-		if err := q.UpdatePrincipalStatus(ctx, database.UpdatePrincipalStatusParams{
-			Status: &userActive,
-			ID:     id,
-		}); err != nil {
-			return fmt.Errorf("updating user status %q: %w", userID, err)
-		}
-
 		userExternalToID[userID] = id
 		keptExternalIDs = append(keptExternalIDs, userID)
 	}
 
-	removed, err := q.DeleteStalePrincipals(ctx, database.DeleteStalePrincipalsParams{
+	if len(users) == 0 {
+		return fmt.Errorf("incomplete Proxmox snapshot: the authenticated account is missing")
+	}
+	storedGroups, err := q.GetAllGroups(ctx, providerID)
+	if err != nil {
+		return err
+	}
+	for _, group := range storedGroups {
+		if _, present := groupExternalToID[group.ExternalID]; !present {
+			if err := s.client.CheckPrincipalListAccess(ctx, group.ExternalID); err != nil {
+				return err
+			}
+		}
+	}
+	removed, err := q.RetireMissingPrincipals(ctx, database.RetireMissingPrincipalsParams{
 		ProviderID:      providerID,
 		KeptExternalIds: keptExternalIDs,
 	})
 	if err != nil {
-		return fmt.Errorf("deleting stale principals: %w", err)
-	}
-	if removed > 0 {
-		log.Printf("Removed %d stale Proxmox principals", removed)
+		return fmt.Errorf("retiring missing principals: %w", err)
 	}
 
 	if err := q.DeleteGroupMembershipsByProvider(ctx, providerID); err != nil {
@@ -170,11 +145,11 @@ func (s *Sync) Run(ctx context.Context) error {
 	for _, membership := range proxmoxMemberships(users, groups) {
 		memberID, ok := userExternalToID[membership.userID]
 		if !ok {
-			continue
+			return fmt.Errorf("incomplete access snapshot: unknown member %q", membership.userID)
 		}
 		groupPrincipalID, ok := groupExternalToID[membership.groupID]
 		if !ok {
-			continue
+			return fmt.Errorf("incomplete access snapshot: unknown group %q", membership.groupID)
 		}
 		if err := q.InsertGroupMembership(ctx, database.InsertGroupMembershipParams{
 			GroupID:  groupPrincipalID,
@@ -186,6 +161,9 @@ func (s *Sync) Run(ctx context.Context) error {
 
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit tx: %w", err)
+	}
+	if removed > 0 {
+		log.Printf("Retired %d missing Proxmox principals", removed)
 	}
 
 	log.Printf("Proxmox principal sync complete: %d groups, %d users", len(groups), len(users))

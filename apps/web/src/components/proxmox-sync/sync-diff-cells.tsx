@@ -32,7 +32,10 @@ export function DetailsCell({
     return (
       <div className="flex flex-col gap-0.5">
         {change.fields.map((f) => (
-          <span key={f.field} className="text-xs text-muted-foreground">
+          <span
+            key={f.field}
+            className="text-xs break-words text-muted-foreground"
+          >
             <span className="font-medium">{f.field}</span>:{" "}
             <span className="line-through opacity-60">{f.from}</span>{" "}
             <span>→ {f.to}</span>
@@ -42,13 +45,24 @@ export function DetailsCell({
     )
   }
 
-  if (
-    change.kind === "remove" &&
-    change.blockers &&
-    change.blockers.length > 0
-  ) {
+  if (change.blockers && change.blockers.length > 0) {
     return (
       <div className="flex flex-col gap-0.5">
+        {change.observation_status === "missing" && (
+          <span className="text-xs font-medium">
+            Confirmed missing in Proxmox
+          </span>
+        )}
+        {change.observation_status === "conflict" && (
+          <span className="text-xs font-medium">
+            Inventory binding requires review
+          </span>
+        )}
+        {change.last_seen_at && (
+          <span className="text-xs text-muted-foreground">
+            Last seen {new Date(change.last_seen_at).toLocaleString()}
+          </span>
+        )}
         {change.blockers.map((blocker) => (
           <span
             key={`${change.id}:${blocker}`}

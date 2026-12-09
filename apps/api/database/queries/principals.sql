@@ -16,25 +16,23 @@ INSERT INTO principal_providers (provider_type, name)
 VALUES ($1, $2)
 RETURNING id;
 
--- name: UpsertPrincipal :one
-INSERT INTO principals (provider_id, principal_type, external_id, name)
-VALUES ($1, $2, $3, $4)
-ON CONFLICT (provider_id, external_id)
-DO UPDATE SET name = EXCLUDED.name, principal_type = EXCLUDED.principal_type
-RETURNING id;
-
 -- name: UpsertSyncedPrincipal :one
-INSERT INTO principals (provider_id, principal_type, external_id, name, created_at)
-VALUES ($1, $2, $3, $4, $5)
-ON CONFLICT (provider_id, external_id)
-DO UPDATE SET
-    name = EXCLUDED.name,
-    principal_type = EXCLUDED.principal_type
+INSERT INTO principals (provider_id, principal_type, external_id, name, full_name, description, status, created_at)
+VALUES ($1, $2, $3, $4, NULLIF(sqlc.arg(full_name)::text, ''), NULLIF(sqlc.arg(description)::text, ''),
+        sqlc.arg(enabled)::boolean, sqlc.arg(created_at))
+ON CONFLICT (provider_id, external_id) WHERE retired_at IS NULL
+DO UPDATE SET name = EXCLUDED.name, full_name = EXCLUDED.full_name,
+              description = EXCLUDED.description, status = EXCLUDED.status
 RETURNING id;
 
--- name: DeleteStalePrincipals :execrows
-DELETE FROM principals
-WHERE provider_id = $1
+-- name: UpdatePrincipalProfile :execrows
+UPDATE principals SET name = $2, full_name = NULLIF(sqlc.arg(full_name)::text, ''),
+    description = NULLIF(sqlc.arg(description)::text, '')
+WHERE id = $1 AND retired_at IS NULL;
+
+-- name: RetireMissingPrincipals :execrows
+UPDATE principals SET retired_at = now(), status = false
+WHERE provider_id = $1 AND retired_at IS NULL
   AND external_id != ALL(@kept_external_ids::text[]);
 
 -- name: DeleteGroupMembershipsByProvider :exec
@@ -52,19 +50,19 @@ ON CONFLICT DO NOTHING;
 -- name: GetAllUsers :many
 SELECT id, external_id, name, full_name, description, created_at, status
 FROM principals
-WHERE provider_id = $1 AND principal_type = 'user'
+WHERE provider_id = $1 AND retired_at IS NULL AND principal_type = 'user'
 ORDER BY name;
 
 -- name: GetAllGroups :many
 SELECT id, external_id, name, full_name, description, created_at
 FROM principals
-WHERE provider_id = $1 AND principal_type = 'group'
+WHERE provider_id = $1 AND retired_at IS NULL AND principal_type = 'group'
 ORDER BY name;
 
 -- name: GetPrincipalByID :one
 SELECT id, provider_id, principal_type, external_id, name, full_name, description
 FROM principals
-WHERE id = $1;
+WHERE id = $1 AND retired_at IS NULL;
 
 -- name: ListPrincipalDeletionBlockers :many
 SELECT reserved_principals.principal_id AS principal_id,
@@ -137,7 +135,7 @@ ORDER BY blocker_type, blocker_name;
 -- name: GetPrincipalsByIDs :many
 SELECT id, principal_type
 FROM principals
-WHERE id = ANY(sqlc.arg(ids)::UUID[]);
+WHERE id = ANY(sqlc.arg(ids)::UUID[]) AND retired_at IS NULL;
 
 -- name: ListPrincipalDetailsByIDs :many
 SELECT id, provider_id, principal_type, external_id, name, full_name, description
@@ -147,19 +145,13 @@ WHERE id = ANY(sqlc.arg(ids)::UUID[]);
 -- name: GetPrincipalByExternalID :one
 SELECT id, provider_id, principal_type, external_id, name, full_name, description
 FROM principals
-WHERE provider_id = $1 AND external_id = $2;
-
--- name: UpdatePrincipalFullName :exec
-UPDATE principals SET full_name = $1 WHERE id = $2;
-
--- name: UpdatePrincipalDescription :exec
-UPDATE principals SET description = $1 WHERE id = $2;
+WHERE provider_id = $1 AND external_id = $2 AND retired_at IS NULL;
 
 -- name: UpdatePrincipalStatus :exec
 UPDATE principals SET status = $1, updated_at = now() WHERE id = $2;
 
--- name: DeletePrincipal :exec
-DELETE FROM principals WHERE id = $1;
+-- name: RetirePrincipal :exec
+UPDATE principals SET retired_at = now(), status = false WHERE id = $1 AND retired_at IS NULL;
 
 -- name: GetGroupMembers :many
 SELECT p.id, p.principal_type, p.external_id, p.name, p.full_name, p.description
@@ -178,3 +170,9 @@ FROM group_memberships gm
 JOIN principals p ON p.id = gm.group_id
 WHERE gm.member_id = $1
 ORDER BY p.name;
+
+-- name: TryLockPrincipalSync :one
+SELECT pg_try_advisory_xact_lock(740020005)::boolean AS locked;
+
+-- name: MarkPrincipalMembershipChange :execrows
+UPDATE principals SET updated_at = now() WHERE id = $1 AND retired_at IS NULL;

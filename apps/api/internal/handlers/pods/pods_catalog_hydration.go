@@ -71,6 +71,18 @@ func (h *PodsHandler) hydratePublishedPodClones(
 	return response, nil
 }
 
+func (h *PodsHandler) unavailableTemplates(ctx context.Context, q *database.Queries, ids []uuid.UUID) (map[uuid.UUID]bool, error) {
+	rows, err := q.ListPodsWithUnavailableTemplates(ctx, database.ListPodsWithUnavailableTemplatesParams{PodIds: ids, RouterTemplateID: h.RouterTemplateItemID})
+	if err != nil {
+		return nil, err
+	}
+	unavailable := make(map[uuid.UUID]bool, len(rows))
+	for _, id := range rows {
+		unavailable[id] = true
+	}
+	return unavailable, nil
+}
+
 func (h *PodsHandler) hydrateCatalogSummaries(
 	ctx context.Context,
 	q *database.Queries,
@@ -85,6 +97,10 @@ func (h *PodsHandler) hydrateCatalogSummaries(
 		podIDs = append(podIDs, pod.ID)
 	}
 
+	unavailable, err := h.unavailableTemplates(ctx, q, podIDs)
+	if err != nil {
+		return nil, err
+	}
 	creators, err := q.ListPublishedPodCreatorsByPodIDs(ctx, podIDs)
 	if err != nil {
 		return nil, err
@@ -98,14 +114,15 @@ func (h *PodsHandler) hydrateCatalogSummaries(
 	response := make([]catalogPodSummaryResponse, 0, len(bases))
 	for _, base := range bases {
 		response = append(response, catalogPodSummaryResponse{
-			ID:          base.ID,
-			Title:       base.Title,
-			Slug:        base.Slug,
-			Description: base.Description,
-			Image:       base.ImageURL,
-			Creators:    nonNilPrincipals(creatorsByPod[base.ID]),
-			CreatedAt:   base.CreatedAt,
-			CloneCount:  base.CloneCount,
+			TemplatesUnavailable: unavailable[base.ID],
+			ID:                   base.ID,
+			Title:                base.Title,
+			Slug:                 base.Slug,
+			Description:          base.Description,
+			Image:                base.ImageURL,
+			Creators:             nonNilPrincipals(creatorsByPod[base.ID]),
+			CreatedAt:            base.CreatedAt,
+			CloneCount:           base.CloneCount,
 		})
 	}
 
@@ -119,6 +136,10 @@ func (h *PodsHandler) hydrateCatalogDetail(
 ) (catalogPodDetailResponse, error) {
 	podIDs := []uuid.UUID{base.ID}
 
+	unavailable, err := h.unavailableTemplates(ctx, q, podIDs)
+	if err != nil {
+		return catalogPodDetailResponse{}, err
+	}
 	creators, err := q.ListPublishedPodCreatorsByPodIDs(ctx, podIDs)
 	if err != nil {
 		return catalogPodDetailResponse{}, err
@@ -165,15 +186,16 @@ func (h *PodsHandler) hydrateCatalogDetail(
 	}
 
 	return catalogPodDetailResponse{
-		ID:          base.ID,
-		Title:       base.Title,
-		Slug:        base.Slug,
-		Description: base.Description,
-		Image:       base.ImageURL,
-		Creators:    nonNilPrincipals(creatorResponses),
-		CreatedAt:   base.CreatedAt,
-		CloneCount:  base.CloneCount,
-		Tasks:       tasks,
+		TemplatesUnavailable: unavailable[base.ID],
+		ID:                   base.ID,
+		Title:                base.Title,
+		Slug:                 base.Slug,
+		Description:          base.Description,
+		Image:                base.ImageURL,
+		Creators:             nonNilPrincipals(creatorResponses),
+		CreatedAt:            base.CreatedAt,
+		CloneCount:           base.CloneCount,
+		Tasks:                tasks,
 	}, nil
 }
 
@@ -191,6 +213,10 @@ func (h *PodsHandler) hydratePublishedPods(
 		podIDs = append(podIDs, pod.ID)
 	}
 
+	unavailable, err := h.unavailableTemplates(ctx, q, podIDs)
+	if err != nil {
+		return nil, err
+	}
 	creators, err := q.ListPublishedPodCreatorsByPodIDs(ctx, podIDs)
 	if err != nil {
 		return nil, err
@@ -257,21 +283,22 @@ func (h *PodsHandler) hydratePublishedPods(
 		}
 
 		response = append(response, publishedPodResponse{
-			ID:              base.ID,
-			Title:           base.Title,
-			Slug:            base.Slug,
-			Description:     base.Description,
-			Image:           base.ImageURL,
-			Creators:        nonNilPrincipals(creatorsByPod[base.ID]),
-			CreatedAt:       base.CreatedAt,
-			CloneCount:      base.CloneCount,
-			Status:          string(base.Status),
-			Audience:        nonNilPrincipals(audienceByPod[base.ID]),
-			Tasks:           taskResponses,
-			SourceFolder:    base.SourceFolderID,
-			NetworkProfile:  base.NetworkProfileKey,
-			CloneTargetKey:  base.CloneTargetKey,
-			VirtualMachines: nonNilVMs(vmsByPod[base.ID]),
+			TemplatesUnavailable: unavailable[base.ID],
+			ID:                   base.ID,
+			Title:                base.Title,
+			Slug:                 base.Slug,
+			Description:          base.Description,
+			Image:                base.ImageURL,
+			Creators:             nonNilPrincipals(creatorsByPod[base.ID]),
+			CreatedAt:            base.CreatedAt,
+			CloneCount:           base.CloneCount,
+			Status:               string(base.Status),
+			Audience:             nonNilPrincipals(audienceByPod[base.ID]),
+			Tasks:                taskResponses,
+			SourceFolder:         base.SourceFolderID,
+			NetworkProfile:       base.NetworkProfileKey,
+			CloneTargetKey:       base.CloneTargetKey,
+			VirtualMachines:      nonNilVMs(vmsByPod[base.ID]),
 		})
 	}
 

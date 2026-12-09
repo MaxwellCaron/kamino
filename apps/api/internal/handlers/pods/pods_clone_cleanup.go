@@ -9,8 +9,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/MaxwellCaron/kamino/database"
 	"github.com/MaxwellCaron/kamino/internal/inventory"
 	"github.com/MaxwellCaron/kamino/internal/inventoryops"
+	"github.com/MaxwellCaron/kamino/internal/proxmox"
 	"github.com/google/uuid"
 	"golang.org/x/sync/errgroup"
 )
@@ -64,7 +66,9 @@ func runFailedPodProvisionCleanup(
 						clone.CloneTask.Node,
 						err,
 					))
+					proxmoxFailed = true
 					mu.Unlock()
+					return nil
 				}
 			}
 
@@ -116,28 +120,75 @@ func runFailedPodProvisionCleanup(
 	return errors.Join(inventoryErrs...)
 }
 
-func (h *PodsHandler) cleanupFailedPodProvision(folderID uuid.UUID, created map[int]clonedVM) {
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+func (h *PodsHandler) cleanupFailedPodProvision(parent context.Context, folderID uuid.UUID, created map[int]clonedVM) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 60*time.Second)
 	defer cancel()
 
+	id := podOperationID(ctx)
+	q := database.New(h.DB)
+	if id != uuid.Nil {
+		intended, err := q.ListPodOperationVMs(ctx, id)
+		if err != nil {
+			log.Printf("check pod operation %s before cleanup: %v", id, err)
+			return
+		}
+		for _, vm := range intended {
+			if vm.TaskUpid != "" && vm.TaskKind != "Clone" {
+				status, err := h.PX.GetTaskStatus(ctx, vm.TaskNode, vm.TaskUpid)
+				if err != nil || status.Status != "stopped" {
+					log.Printf("retaining pod operation %s: VM %d task outcome unconfirmed", id, vm.Vmid)
+					return
+				}
+			}
+			if vm.Action == "clone" && created[int(vm.Vmid)].ExpectedUUID != vm.ExpectedUuid {
+				// A submission may have reached Proxmox without returning a task handle.
+				// Its allocation and folder must survive until the outcome is known.
+				log.Printf("retaining pod operation %s: VM %d outcome unconfirmed", id, vm.Vmid)
+				return
+			}
+		}
+	}
 	cbs := failedPodProvisionCleanupCallbacks{
-		waitCloneTask:     h.PX.WaitForTask,
-		deleteProxmoxVM:   h.deleteClonedPodProxmoxVM,
+		waitCloneTask: h.PX.WaitForTask,
+		deleteProxmoxVM: func(ctx context.Context, node string, vmid int) error {
+			if _, err := proxmox.VerifyVMIdentity(ctx, h.PX, proxmox.GuestQEMU, node, vmid, created[vmid].ExpectedUUID); err != nil {
+				return err
+			}
+			return h.deleteClonedPodProxmoxVM(h.withPodVMTask(ctx, int32(vmid), "Clean up VM"), node, vmid)
+		},
 		deleteInventoryVM: h.Service.DeleteInventoryVM,
 		deleteFolder:      h.Service.DeleteFolder,
 	}
 	if folderID != uuid.Nil {
-		cbs.buildFolderPlan = h.Service.BuildFolderDeletionPlan
-		cbs.prepareFolderPlan = inventoryops.ProxmoxFolderDeletionPlanPreparer(h.PX, h.Service)
+		cbs.buildFolderPlan = func(ctx context.Context, folder uuid.UUID) (inventory.FolderDeletionPlan, error) {
+			plan, err := h.Service.BuildFolderDeletionPlan(ctx, folder)
+			if err != nil {
+				return plan, err
+			}
+			for _, vm := range plan.ProxmoxVMs {
+				if created[int(vm.VMID)].ExpectedUUID != vm.UpstreamUUID {
+					return inventory.FolderDeletionPlan{}, fmt.Errorf("folder contains VM %d outside this operation", vm.VMID)
+				}
+			}
+			return plan, nil
+		}
+		cbs.prepareFolderPlan = inventoryops.ProxmoxFolderDeletionPlanPreparer(h.PX)
 		cbs.deleteFolderResourceVM = inventoryops.ProxmoxFolderResourceDeleteVM(h.PX)
 		cbs.deletePools = h.PX.DeletePools
 	}
 
 	if err := runFailedPodProvisionCleanup(ctx, folderID, created, h.vmOperationConcurrencyLimit(), cbs); err != nil {
 		log.Printf("clone cleanup: pod-provision cleanup incomplete for folder %s: %v", folderID, err)
+		return
+	}
+	// Reclones may have already removed previous members; retain these for review.
+	if folderID != uuid.Nil && id != uuid.Nil {
+		if err := q.EndPodOperation(ctx, id); err != nil {
+			log.Printf("complete pod cleanup %s: %v", id, err)
+		}
 	}
 }
 
-func (h *PodsHandler) cleanupPublishClones(created map[int]clonedVM) {
-	h.cleanupFailedPodProvision(uuid.Nil, created)
+func (h *PodsHandler) cleanupPublishClones(ctx context.Context, created map[int]clonedVM) {
+	h.cleanupFailedPodProvision(ctx, uuid.Nil, created)
 }

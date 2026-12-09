@@ -149,20 +149,14 @@ func (h *PodsHandler) deleteClonedPodProxmoxVM(ctx context.Context, node string,
 	}
 	defer release()
 
-	if err := h.PX.DeleteVM(ctx, proxmox.GuestQEMU, node, vmid); err == nil || proxmox.IsMissingVMError(err) {
-		return nil
+	err = h.PX.DeleteVM(ctx, proxmox.GuestQEMU, node, vmid)
+	if err == nil || errors.Is(err, proxmox.ErrOutcomeUnconfirmed) || !strings.Contains(strings.ToLower(err.Error()), "is running") {
+		return err
 	}
-
 	if err := h.PX.StopVM(ctx, proxmox.GuestQEMU, node, vmid); err != nil {
-		if proxmox.IsMissingVMError(err) {
-			return nil
-		}
 		return err
 	}
-	if err := h.PX.DeleteVM(ctx, proxmox.GuestQEMU, node, vmid); err != nil && !proxmox.IsMissingVMError(err) {
-		return err
-	}
-	return nil
+	return h.PX.DeleteVM(ctx, proxmox.GuestQEMU, node, vmid)
 }
 
 func (h *PodsHandler) visibleCatalogPodBySlug(

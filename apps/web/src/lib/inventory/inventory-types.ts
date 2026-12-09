@@ -2,6 +2,9 @@ export type ApiTreeNodeVM = {
   node: string
   vmid: number
   guest_type: "qemu" | "lxc"
+  observation_status?: "present" | "missing" | "conflict"
+  last_seen_at?: string
+  observed_pool_id?: string
   is_template: boolean
   notes?: string | null
   cpu_count?: number
@@ -93,7 +96,6 @@ export type ApiInventoryAcl = {
   inherited_entries: Array<ApiInheritedInventoryAclEntry>
 }
 
-
 export type InventoryPermissionsDialogProps = {
   itemId: string
   itemKind: ApiTreeNode["kind"]
@@ -140,10 +142,7 @@ export type InheritedPrincipal = {
 }
 
 export type PrincipalListSectionKey =
-  | "inherited-groups"
-  | "inherited-users"
-  | "groups"
-  | "users"
+  "inherited-groups" | "inherited-users" | "groups" | "users"
 
 export type PrincipalListItem = {
   principalId: string

@@ -318,11 +318,21 @@ func (h *PodsHandler) deleteClonedPodFolderResources(
 		}
 	}
 
+	ctx, reqErr := h.beginPodOperation(ctx, "Delete clone", cloneScope(clone.PodID, clone.UserPrincipalID), &clone.FolderID)
+	if reqErr != nil {
+		return reqErr
+	}
+	defer h.reviewUnfinishedPodOperation(ctx)
+	if err := h.recordDeletionPlan(ctx, database.New(h.DB), plan); err != nil {
+		return checkpointError(err)
+	}
 	var metadataErr error
-	cbs := inventoryops.ProxmoxFolderResourceDeletionCallbacks(h.PX, h.Service, func(ctx context.Context) error {
+	cbs := inventoryops.ProxmoxFolderResourceDeletionCallbacks(h.PX, func(ctx context.Context) error {
 		metadataErr = h.Service.DeleteFolder(ctx, clone.FolderID)
 		return metadataErr
 	})
+
+	cbs.DeleteVM = h.deleteJournaledFolderVM
 
 	if err := inventoryops.RunFolderResourceDeletion(ctx, plan, h.vmOperationConcurrencyLimit(), cbs); err != nil {
 		if metadataErr != nil {
@@ -336,7 +346,7 @@ func (h *PodsHandler) deleteClonedPodFolderResources(
 		}
 	}
 
-	return nil
+	return h.completePodOperation(ctx)
 }
 
 func (h *PodsHandler) publishedPodCloneSummaryByID(

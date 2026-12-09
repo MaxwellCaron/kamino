@@ -1,8 +1,8 @@
 package sdn
 
 import (
+	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"strings"
 
@@ -38,7 +38,11 @@ func (h *SDNHandler) ApplySDN(c *gin.Context) {
 			ActionKind:       "sdn.apply",
 			TargetKind:       "sdn",
 		}, "apply failed")
-		httpx.WriteLoggedError(c, http.StatusBadGateway, "failed to apply SDN configuration", "apply sdn", err)
+		message := "Proxmox reported that SDN activation failed"
+		if errors.Is(err, proxmox.ErrOutcomeUnconfirmed) {
+			message = "SDN activation is unconfirmed. Check the Proxmox reload task."
+		}
+		httpx.WriteLoggedError(c, http.StatusBadGateway, message, "apply sdn", err)
 		return
 	}
 
@@ -121,19 +125,13 @@ func (h *SDNHandler) UpdateVNet(c *gin.Context) {
 		return
 	}
 
-	if shouldApplySDN(c) {
-		if err := h.PX.ApplySDN(ctx); err != nil {
-			log.Printf("SDN apply after update VNet failed: %v", err)
-		}
-	}
-
 	h.Audit.RecordSuccess(ctx, audit.EventParams{
 		ActorPrincipalID: &principalID,
 		ActionKind:       "sdn.vnet.update",
 		TargetKind:       "sdn_vnet",
 		Metadata:         map[string]any{"vnet": vnet},
 	})
-	c.JSON(http.StatusOK, gin.H{"ok": true})
+	h.finishSingleChange(c)
 }
 
 // DeleteVNets deletes multiple SDN virtual networks and applies the config once.
@@ -161,6 +159,18 @@ func (h *SDNHandler) DeleteVNets(c *gin.Context) {
 			httpx.WriteInvalidRequest(c, err.Error())
 			return
 		}
+	}
+	for _, vnet := range req.VNets {
+		targets, err := h.Queries.ListTargetsUsingVNet(ctx, vnet)
+		if err != nil {
+			httpx.LogRequestError(c, "check VNet references", err)
+			response.Failed = append(response.Failed, bulkDeleteVNetFailure{ID: vnet, Error: "Could not verify clone target references"})
+			continue
+		}
+		if len(targets) > 0 {
+			response.Failed = append(response.Failed, bulkDeleteVNetFailure{ID: vnet, Error: "Referenced by clone target: " + strings.Join(targets, ", ")})
+			continue
+		}
 		if err := h.PX.DeleteVNet(ctx, vnet); err != nil {
 			httpx.LogRequestError(c, "delete vnet "+vnet, err)
 			response.Failed = append(response.Failed, bulkDeleteVNetFailure{
@@ -185,11 +195,6 @@ func (h *SDNHandler) DeleteVNets(c *gin.Context) {
 		})
 	}
 
-	if shouldApplySDN(c) && len(response.Deleted) > 0 {
-		if err := h.PX.ApplySDN(ctx); err != nil {
-			log.Printf("SDN apply after bulk delete VNet failed: %v", err)
-		}
-	}
-
-	c.JSON(http.StatusOK, response)
+	response.ApplyStatus, response.Error = applyStagedSDN(ctx, h.PX, shouldApplySDN(c), len(response.Deleted))
+	c.JSON(sdnResponseCode(response.Error), response)
 }

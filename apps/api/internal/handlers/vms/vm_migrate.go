@@ -76,7 +76,6 @@ func (h *VMHandler) MigrateVMs(c *gin.Context) {
 		itemIDs,
 		authorization.CreateVM,
 		true,
-		false,
 	)
 
 	operationLimit := 2
@@ -113,10 +112,9 @@ func (h *VMHandler) MigrateVMs(c *gin.Context) {
 					if err := h.PX.MigrateVM(ctx, target.GuestType, target.Node, target.VMID, req.Target); err != nil {
 						return err
 					}
-					if err := h.Service.UpdateInventoryVMNode(ctx, target.ItemID, req.Target); err != nil {
+					if err := h.Importer.RefreshVM(ctx, target.ItemID); err != nil {
 						return fmt.Errorf("%w: %v", errVMMigrationInventorySync, err)
 					}
-					h.Service.NotifyInventoryChanged(ctx, target.ItemID)
 					return nil
 				},
 			)

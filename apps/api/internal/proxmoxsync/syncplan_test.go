@@ -10,25 +10,44 @@ import (
 	"github.com/google/uuid"
 )
 
-func TestSyncVMKeyRoundTrip(t *testing.T) {
-	tests := []struct {
-		name string
-		node string
-		vmid int
-	}{
-		{name: "simple", node: "pve1", vmid: 100},
-		{name: "node with slash", node: "pve/cluster", vmid: 42},
+// Complete minimal cluster-list fixtures with matching read-only configuration observations.
+func computeFixtureDiff(vms []proxmox.VM, rows []database.GetAllInventoryItemsRow, blockers func(uuid.UUID) ([]string, error)) (SyncDiff, error) {
+	observations := make([]guestObservation, 0, len(vms))
+	for i := range rows {
+		if rows[i].Vmid == nil {
+			continue
+		}
+		if rows[i].ObservationStatus == nil {
+			rows[i].ObservationStatus = new("present")
+		}
+		if rows[i].GuestType == nil {
+			rows[i].GuestType = new("qemu")
+		}
+		if rows[i].UpstreamUuid == nil {
+			rows[i].UpstreamUuid = new(uuid.New())
+		}
+		if rows[i].CpuCount == nil {
+			rows[i].CpuCount = new(int32(0))
+		}
+		if rows[i].MemoryMb == nil {
+			rows[i].MemoryMb = new(int32(0))
+		}
 	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			key := syncVMKey(tc.node, tc.vmid)
-			gotNode, gotVMID := splitVMKey(key)
-			if gotNode != tc.node || gotVMID != tc.vmid {
-				t.Fatalf("splitVMKey(%q) = (%q, %d), want (%q, %d)", key, gotNode, gotVMID, tc.node, tc.vmid)
+	for _, vm := range vms {
+		if vm.Type == "" {
+			vm.Type = "qemu"
+		}
+		summary := &proxmox.VMConfigSummary{Name: vm.Name, IsTemplate: vm.IsTemplate(), UpstreamUUID: uuid.New()}
+		for _, row := range rows {
+			if row.Vmid != nil && int(*row.Vmid) == vm.VMID {
+				summary.UpstreamUUID = *row.UpstreamUuid
+				summary.CPUCount = *row.CpuCount
+				summary.MemoryMB = *row.MemoryMb
 			}
-		})
+		}
+		observations = append(observations, guestObservation{VM: vm, summary: summary})
 	}
+	return computeSyncDiff(observations, rows, blockers)
 }
 
 func TestComputeSyncDiff(t *testing.T) {
@@ -220,7 +239,7 @@ func TestComputeSyncDiff(t *testing.T) {
 				},
 				{
 					ID: itemID, ParentID: &poolFolderID,
-					Kind: database.InventoryItemKindVm, Name: "pooled-vm",
+					Kind: database.InventoryItemKindVm, Name: "pooled-vm", ObservedPoolID: new("old-pool"),
 					Node: new("pve1"), Vmid: new(int32(100)),
 					GuestType: new("qemu"), IsTemplate: new(false),
 				},
@@ -287,32 +306,17 @@ func TestComputeSyncDiff(t *testing.T) {
 			},
 		},
 		{
-			name: "node move is add plus remove",
-			vms:  []proxmox.VM{{Node: nodePve2, VMID: 100, Name: "moved", Type: "qemu"}},
-			dbRows: []database.GetAllInventoryItemsRow{
-				dbVM(itemID, nodePve1, vmid100, "moved", false, "qemu"),
-			},
+			name:       "node move preserves the item in one update",
+			vms:        []proxmox.VM{{Node: nodePve2, VMID: 100, Name: "moved", Type: "qemu"}},
+			dbRows:     []database.GetAllInventoryItemsRow{dbVM(itemID, nodePve1, vmid100, "moved", false, "qemu")},
 			blockersFn: noopBlockers,
-			want: SyncDiff{
-				ProxmoxVMCount: 1,
-				Adds: []SyncChange{{
-					ID: "pve2/100", Kind: SyncChangeAdd,
-					Node: nodePve2, VMID: 100, Name: "moved",
-					GuestType: "qemu", Actionable: true,
-				}},
-				Removes: []SyncChange{{
-					ID: "pve1/100", Kind: SyncChangeRemove,
-					Node: nodePve1, VMID: 100, Name: "moved",
-					GuestType:  "qemu",
-					Actionable: true, ItemID: itemID, ParentID: &parentID,
-				}},
-			},
+			want:       SyncDiff{ProxmoxVMCount: 1, Updates: []SyncChange{{ID: "pve2/100", Kind: SyncChangeUpdate, Node: nodePve2, VMID: 100, Name: "moved", GuestType: "qemu", Actionable: true, ItemID: itemID, ParentID: &parentID, Fields: []SyncFieldChange{{Field: "node", From: nodePve1, To: nodePve2}}}}},
 		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := computeSyncDiff(tc.vms, tc.dbRows, tc.blockersFn)
+			got, err := computeFixtureDiff(tc.vms, tc.dbRows, tc.blockersFn)
 			if tc.wantErr {
 				if err == nil {
 					t.Fatal("computeSyncDiff() error = nil, want error")
@@ -369,7 +373,7 @@ func TestComputeSyncDiffBlockersFnCallDiscipline(t *testing.T) {
 		},
 	}
 
-	_, err := computeSyncDiff(vms, dbRows, blockersFn)
+	_, err := computeFixtureDiff(vms, dbRows, blockersFn)
 	if err != nil {
 		t.Fatalf("computeSyncDiff() error = %v", err)
 	}
@@ -392,7 +396,7 @@ func TestComputeSyncDiffBlockersFnCallDiscipline(t *testing.T) {
 	orphanID := uuid.MustParse("dddddddd-dddd-dddd-dddd-dddddddddddd")
 	called = nil
 
-	_, err = computeSyncDiff(vms, dbRows, blockersFn)
+	_, err = computeFixtureDiff(vms, dbRows, blockersFn)
 	if err != nil {
 		t.Fatalf("computeSyncDiff() error = %v", err)
 	}
@@ -402,38 +406,6 @@ func TestComputeSyncDiffBlockersFnCallDiscipline(t *testing.T) {
 	}
 	if called[0] != orphanID {
 		t.Fatalf("blockersFn called with %s, want %s", called[0], orphanID)
-	}
-}
-
-func TestSyncAllChangesOrdersEveryPlannedChangeLikeAdminAction(t *testing.T) {
-	diff := SyncDiff{
-		Adds: []SyncChange{
-			{ID: "node-a/100", Kind: SyncChangeAdd, Actionable: true},
-		},
-		Removes: []SyncChange{
-			{ID: "node-a/200", Kind: SyncChangeRemove, Actionable: true},
-			{ID: "node-a/201", Kind: SyncChangeRemove, Actionable: false},
-		},
-		Updates: []SyncChange{
-			{ID: "node-a/300", Kind: SyncChangeUpdate, Actionable: true},
-		},
-	}
-
-	got := syncAllChanges(diff)
-	want := []SyncChange{
-		{ID: "node-a/100", Kind: SyncChangeAdd},
-		{ID: "node-a/300", Kind: SyncChangeUpdate},
-		{ID: "node-a/200", Kind: SyncChangeRemove},
-		{ID: "node-a/201", Kind: SyncChangeRemove},
-	}
-	if len(got) != len(want) {
-		t.Fatalf("syncAllChanges() len = %d, want %d", len(got), len(want))
-	}
-
-	for i := range want {
-		if got[i].ID != want[i].ID || got[i].Kind != want[i].Kind {
-			t.Fatalf("syncAllChanges()[%d] = %s %s, want %s %s", i, got[i].Kind, got[i].ID, want[i].Kind, want[i].ID)
-		}
 	}
 }
 
@@ -513,5 +485,48 @@ func TestNonNilSyncChangesKeepsJSONArraysNonNull(t *testing.T) {
 	existing := []SyncChange{{ID: "pve1/100"}}
 	if got := nonNilSyncChanges(existing); len(got) != 1 {
 		t.Fatalf("nonNilSyncChanges(existing) = %v, want the same slice", got)
+	}
+}
+
+func TestConfigAndIdentityDrift(t *testing.T) {
+	vm := proxmox.VM{Node: "pve1", VMID: 100, Name: "guest", Type: "qemu", Pool: "operator-pool"}
+	id := uuid.New()
+	row := database.GetAllInventoryItemsRow{
+		ID: uuid.New(), Vmid: new(int32(vm.VMID)), Node: &vm.Node, GuestType: &vm.Type, UpstreamUuid: &id,
+		Name: vm.Name, IsTemplate: new(false), ObservedPoolID: &vm.Pool, ObservationStatus: new("present"),
+		CpuCount: new(int32(1)), MemoryMb: new(int32(1024)), DiskGb: new(4.0), Notes: new("old"),
+	}
+	obs := guestObservation{VM: vm, summary: &proxmox.VMConfigSummary{
+		UpstreamUUID: id, Name: vm.Name, CPUCount: 4, MemoryMB: 2048, DiskGB: new(8.0), Notes: "new",
+	}}
+	plan := func(t *testing.T, obs guestObservation, row database.GetAllInventoryItemsRow) SyncChange {
+		t.Helper()
+		diff, err := computeSyncDiff([]guestObservation{obs}, []database.GetAllInventoryItemsRow{row}, nil)
+		if err != nil || len(diff.Updates) != 1 || len(diff.Removes) != 0 || len(diff.Adds) != 0 {
+			t.Fatalf("unexpected diff %+v (%v)", diff, err)
+		}
+		return diff.Updates[0]
+	}
+	change := plan(t, obs, row)
+	if !change.Actionable || len(change.Fields) != 4 || change.ItemID != row.ID {
+		t.Fatalf("config drift: %+v", change)
+	}
+	row.UpstreamUuid = new(uuid.New())
+	if c := plan(t, obs, row); c.Actionable || c.observationStatus != "conflict" {
+		t.Fatalf("changed identity: %+v", c)
+	}
+	obs.Type = "lxc"
+	row.GuestType = new("lxc")
+	row.UpstreamUuid = &id
+	for _, status := range []string{"missing", "conflict"} {
+		row.ObservationStatus = &status
+		if c := plan(t, obs, row); c.Actionable || c.observationStatus != "conflict" {
+			t.Fatalf("reappeared container: %+v", c)
+		}
+	}
+	obs.err = errors.New("upstream unavailable")
+	row.ObservationStatus = new("present")
+	if c := plan(t, obs, row); c.Actionable || c.observationStatus == "conflict" {
+		t.Fatalf("transient config failure: %+v", c)
 	}
 }

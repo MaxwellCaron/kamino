@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"strconv"
 	"unicode/utf16"
 
 	"github.com/go-ldap/ldap/v3"
@@ -68,12 +69,12 @@ func (c *Client) UpdateUser(ctx context.Context, dn, username, fullName, descrip
 	if fullName != "" {
 		modReq.Replace("displayName", []string{fullName})
 	} else {
-		modReq.Delete("displayName", nil)
+		modReq.Replace("displayName", nil)
 	}
 	if description != "" {
 		modReq.Replace("description", []string{description})
 	} else {
-		modReq.Delete("description", nil)
+		modReq.Replace("description", nil)
 	}
 
 	if err := conn.Modify(modReq); err != nil {
@@ -98,37 +99,36 @@ func (c *Client) SetPassword(ctx context.Context, dn, password string) error {
 	return nil
 }
 
-func (c *Client) EnableUser(ctx context.Context, dn string) error {
+func (c *Client) SetUserEnabled(ctx context.Context, dn string, enabled bool) error {
 	conn, err := c.connect(ctx)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
 
-	modReq := ldap.NewModifyRequest(dn, nil)
-	modReq.Replace("userAccountControl", []string{"512"})
-
-	if err := conn.Modify(modReq); err != nil {
-		return fmt.Errorf("ldap enable user: %w", err)
-	}
-	return nil
-}
-
-func (c *Client) DisableUser(ctx context.Context, dn string) error {
-	conn, err := c.connect(ctx)
+	result, err := conn.Search(ldap.NewSearchRequest(dn, ldap.ScopeBaseObject,
+		ldap.NeverDerefAliases, 1, 0, false, "(objectClass=user)", []string{"userAccountControl"}, nil))
 	if err != nil {
 		return err
 	}
-	defer conn.Close()
-
-	modReq := ldap.NewModifyRequest(dn, nil)
-	// 514 = NORMAL_ACCOUNT | ACCOUNTDISABLE
-	modReq.Replace("userAccountControl", []string{"514"})
-
-	if err := conn.Modify(modReq); err != nil {
-		return fmt.Errorf("ldap disable user: %w", err)
+	if len(result.Entries) != 1 {
+		return fmt.Errorf("AD user no longer exists")
 	}
-	return nil
+	flags, err := strconv.Atoi(result.Entries[0].GetAttributeValue("userAccountControl"))
+	if err != nil {
+		return fmt.Errorf("invalid userAccountControl: %w", err)
+	}
+	const accountDisable = 2
+	updated := flags | accountDisable
+	if enabled {
+		updated = flags &^ accountDisable
+	}
+	if updated == flags {
+		return nil
+	}
+	req := ldap.NewModifyRequest(dn, nil)
+	req.Replace("userAccountControl", []string{strconv.Itoa(updated)})
+	return conn.Modify(req)
 }
 
 func (c *Client) DeleteUser(ctx context.Context, dn string) error {

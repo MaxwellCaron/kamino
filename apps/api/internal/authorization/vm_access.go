@@ -5,6 +5,7 @@ import (
 
 	"github.com/MaxwellCaron/kamino/database"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 func (s *Service) ResolveVMItemID(
@@ -24,6 +25,9 @@ func (s *Service) GetVMRecord(ctx context.Context, itemID uuid.UUID) (VMRecord, 
 		return VMRecord{}, err
 	}
 
+	if row.ObservationStatus != "present" {
+		return VMRecord{}, pgx.ErrNoRows
+	}
 	return VMRecord{
 		InventoryItemID: row.InventoryItemID,
 		Node:            row.Node,
@@ -162,6 +166,9 @@ func (s *Service) GetVMRecordForUpdate(ctx context.Context, itemID uuid.UUID) (V
 		return VMRecord{}, err
 	}
 
+	if row.ObservationStatus != "present" {
+		return VMRecord{}, pgx.ErrNoRows
+	}
 	return VMRecord{
 		InventoryItemID: row.InventoryItemID,
 		Node:            row.Node,

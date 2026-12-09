@@ -72,11 +72,12 @@ type tableRequestResponse struct {
 }
 
 type managerRequestStatusCountsResponse struct {
-	Pending         int32 `json:"pending"`
-	Approved        int32 `json:"approved"`
-	Denied          int32 `json:"denied"`
-	Executed        int32 `json:"executed"`
-	ExecutionFailed int32 `json:"execution_failed"`
+	Pending            int32 `json:"pending"`
+	Approved           int32 `json:"approved"`
+	Denied             int32 `json:"denied"`
+	Executed           int32 `json:"executed"`
+	OutcomeUnconfirmed int32 `json:"outcome_unconfirmed"`
+	ExecutionFailed    int32 `json:"execution_failed"`
 }
 
 type requestInventoryPayload struct {
@@ -116,11 +117,12 @@ func (h *RequestsHandler) Counts(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, managerRequestStatusCountsResponse{
-		Pending:         counts.Pending,
-		Approved:        counts.Approved,
-		Denied:          counts.Denied,
-		Executed:        counts.Executed,
-		ExecutionFailed: counts.ExecutionFailed,
+		Pending:            counts.Pending,
+		Approved:           counts.Approved,
+		Denied:             counts.Denied,
+		Executed:           counts.Executed,
+		OutcomeUnconfirmed: counts.OutcomeUnconfirmed,
+		ExecutionFailed:    counts.ExecutionFailed,
 	})
 }
 

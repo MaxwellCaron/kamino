@@ -290,14 +290,14 @@ func main() {
 		log.Printf("Purpose folder description sync failed: %v", err)
 	}
 	sdnHandler := &sdnhttp.SDNHandler{
-		PX:    server.ProxmoxClient,
-		Authz: authzService,
-		Audit: auditService,
+		Queries: database.New(server.DBPool),
+		PX:      server.ProxmoxClient,
+		Authz:   authzService,
+		Audit:   auditService,
 	}
 	metricsHandler := &proxmoxadminhttp.MetricsHandler{PX: server.ProxmoxClient, Authz: authzService}
 	proxmoxSyncHandler := &proxmoxadminhttp.ProxmoxSyncHandler{
 		Importer: server.ProxmoxImport,
-		Service:  inventoryService,
 		Authz:    authzService,
 		Audit:    auditService,
 	}
@@ -320,7 +320,7 @@ func main() {
 	requestsHandler := &requestshttp.RequestsHandler{Service: requestService}
 
 	if fenced, err := requestService.RecoverInterruptedRequests(context.Background()); err != nil {
-		log.Printf("Interrupted request recovery failed: %v", err)
+		log.Fatalf("Interrupted request recovery failed: %v", err)
 	} else if len(fenced) > 0 {
 		log.Printf("Recovered %d stranded executing request(s): %v", len(fenced), fenced)
 	}
@@ -331,12 +331,18 @@ func main() {
 		log.Printf("Swept %d expired folder VM capacity reservation(s)", swept)
 	}
 
+	if err := podsHandler.RecoverPodOperations(context.Background()); err != nil {
+		log.Fatalf("Recover interrupted pod operations: %v", err)
+	}
+
 	// Clear claims stranded by the previous process; Kamino currently supports one API replica.
 	if cleared, err := podCloneClaims.ClearAll(context.Background()); err != nil {
 		log.Printf("Stranded pod clone claim recovery failed: %v", err)
 	} else if cleared > 0 {
 		log.Printf("Recovered %d stranded pod clone claim(s)", cleared)
 	}
+
+	go requestService.WatchInterruptedRequests(context.Background())
 
 	if swept, err := vmActionClaims.SweepStale(context.Background(), vmactions.VMActionClaimStaleAge); err != nil {
 		log.Printf("Stale VM action claim sweep failed: %v", err)

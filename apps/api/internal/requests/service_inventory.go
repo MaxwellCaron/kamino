@@ -11,6 +11,14 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+func lockActiveRequester(ctx context.Context, q *database.Queries, id uuid.UUID) error {
+	_, err := q.LockRequestRequester(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrRequestInactive
+	}
+	return err
+}
+
 func (s *Service) createInventoryRequest(
 	ctx context.Context,
 	requesterPrincipalID uuid.UUID,
@@ -26,7 +34,7 @@ func (s *Service) createInventoryRequest(
 	defer tx.Rollback(ctx)
 
 	q := database.New(tx)
-	if _, err := q.LockRequestRequester(ctx, requesterPrincipalID); err != nil {
+	if err := lockActiveRequester(ctx, q, requesterPrincipalID); err != nil {
 		return database.GetRequestByIDRow{}, err
 	}
 	pendingCount, err := q.CountPendingRequestsByRequester(ctx, requesterPrincipalID)

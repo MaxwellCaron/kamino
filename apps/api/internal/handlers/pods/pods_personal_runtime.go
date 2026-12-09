@@ -99,18 +99,31 @@ func (r *PersonalPodRuntime) ResolveProvisionContext(ctx context.Context) (perso
 	}, nil
 }
 
+func (r *PersonalPodRuntime) BeginProvision(ctx context.Context, owner uuid.UUID) (context.Context, func(), error) {
+	next, e := r.h.beginPodOperation(ctx, "Provision personal pod", "personal/"+owner.String(), nil)
+	if e != nil {
+		return ctx, nil, personalPodsErrorFromRequestError(e)
+	}
+	return next, func() { r.h.reviewUnfinishedPodOperation(next) }, nil
+}
+func (r *PersonalPodRuntime) SetProvisionFolder(ctx context.Context, folder uuid.UUID) error {
+	if err := database.New(r.h.DB).SetPodOperationFolder(ctx, database.SetPodOperationFolderParams{ID: podOperationID(ctx), FolderID: &folder}); err != nil {
+		return personalPodsErrorFromRequestError(checkpointError(err))
+	}
+	return nil
+}
 func (r *PersonalPodRuntime) ProvisionRouter(ctx context.Context, req personalpods.ProvisionRouterRequest) error {
 	h := r.h
 	personalTarget := cloneTargetFromPersonalPods(req.CloneTarget)
 
 	if reqErr := h.ensureSharedVNetsValid(ctx, []string{personalTarget.LANVNet}); reqErr != nil {
-		h.cleanupFailedPodProvision(req.FolderID, nil)
+		h.cleanupFailedPodProvision(ctx, req.FolderID, nil)
 		return personalPodsErrorFromRequestError(reqErr)
 	}
 
 	reservation, err := h.Service.ReserveFolderVMCapacity(ctx, req.FolderID, 1, "personal_pod_create")
 	if err != nil {
-		h.cleanupFailedPodProvision(req.FolderID, nil)
+		h.cleanupFailedPodProvision(ctx, req.FolderID, nil)
 		return personalPodsErrorFromRequestError(inventoryRequestError(err))
 	}
 	if reservation != nil {
@@ -119,13 +132,13 @@ func (r *PersonalPodRuntime) ProvisionRouter(ctx context.Context, req personalpo
 
 	placement, err := h.Service.ResolveFolderPlacement(ctx, req.FolderID)
 	if err != nil {
-		h.cleanupFailedPodProvision(req.FolderID, nil)
+		h.cleanupFailedPodProvision(ctx, req.FolderID, nil)
 		return personalPodsErrorFromRequestError(inventoryRequestError(err))
 	}
 
 	targetNode, err := h.resolveCloneTargetNode(ctx)
 	if err != nil {
-		h.cleanupFailedPodProvision(req.FolderID, nil)
+		h.cleanupFailedPodProvision(ctx, req.FolderID, nil)
 		return personalPodsErrorFromRequestError(&httpx.RequestError{
 			Status:      http.StatusBadGateway,
 			UserMessage: "failed to resolve target node",
@@ -136,13 +149,13 @@ func (r *PersonalPodRuntime) ProvisionRouter(ctx context.Context, req personalpo
 
 	source, reqErr := h.resolvePublishedPodVMTemplate(ctx, h.PersonalPodRouterTemplateItemID)
 	if reqErr != nil {
-		h.cleanupFailedPodProvision(req.FolderID, nil)
+		h.cleanupFailedPodProvision(ctx, req.FolderID, nil)
 		return personalPodsErrorFromRequestError(reqErr)
 	}
 
 	personalBatch, batchErr := h.Allocator.NewBatch(ctx, h.PersonalVMIDRange, 1)
 	if batchErr != nil {
-		h.cleanupFailedPodProvision(req.FolderID, nil)
+		h.cleanupFailedPodProvision(ctx, req.FolderID, nil)
 		return personalPodsErrorFromRequestError(&httpx.RequestError{
 			Status:      http.StatusBadGateway,
 			UserMessage: fmt.Sprintf("no available VMID in personal pod range (%d–%d)", h.PersonalVMIDRange.Min, h.PersonalVMIDRange.Max),
@@ -172,7 +185,7 @@ func (r *PersonalPodRuntime) ProvisionRouter(ctx context.Context, req personalpo
 		},
 	)
 	if reqErr != nil {
-		h.cleanupFailedPodProvision(req.FolderID, created)
+		h.cleanupFailedPodProvision(ctx, req.FolderID, created)
 		return personalPodsErrorFromRequestError(reqErr)
 	}
 
@@ -184,7 +197,7 @@ func (r *PersonalPodRuntime) ProvisionRouter(ctx context.Context, req personalpo
 		if err == nil {
 			err = fmt.Errorf("linked %d personal pod network allocations", linkedRows)
 		}
-		h.cleanupFailedPodProvision(req.FolderID, created)
+		h.cleanupFailedPodProvision(ctx, req.FolderID, created)
 		return personalPodsErrorFromRequestError(&httpx.RequestError{
 			Status:      http.StatusInternalServerError,
 			UserMessage: "failed to save personal pod router metadata",
@@ -199,7 +212,7 @@ func (r *PersonalPodRuntime) ProvisionRouter(ctx context.Context, req personalpo
 		router: true,
 	}}
 	if reqErr := h.waitForPodVMTargetsReady(ctx, targets); reqErr != nil {
-		h.cleanupFailedPodProvision(req.FolderID, created)
+		h.cleanupFailedPodProvision(ctx, req.FolderID, created)
 		return personalPodsErrorFromRequestError(reqErr)
 	}
 	if reqErr := h.configureProfileNetworkAttachments(
@@ -210,7 +223,7 @@ func (r *PersonalPodRuntime) ProvisionRouter(ctx context.Context, req personalpo
 		targets,
 		map[string]string{},
 	); reqErr != nil {
-		h.cleanupFailedPodProvision(req.FolderID, created)
+		h.cleanupFailedPodProvision(ctx, req.FolderID, created)
 		return personalPodsErrorFromRequestError(reqErr)
 	}
 
@@ -220,7 +233,7 @@ func (r *PersonalPodRuntime) ProvisionRouter(ctx context.Context, req personalpo
 		personalTarget,
 	)
 	if err != nil {
-		h.cleanupFailedPodProvision(req.FolderID, created)
+		h.cleanupFailedPodProvision(ctx, req.FolderID, created)
 		return personalPodsErrorFromRequestError(&httpx.RequestError{
 			Status:      http.StatusInternalServerError,
 			UserMessage: "failed to build router cloud-init configuration",
@@ -229,13 +242,16 @@ func (r *PersonalPodRuntime) ProvisionRouter(ctx context.Context, req personalpo
 		})
 	}
 	if reqErr := h.configurePodRouterCloudInit(ctx, cloudInitConfig, targets); reqErr != nil {
-		h.cleanupFailedPodProvision(req.FolderID, created)
+		h.cleanupFailedPodProvision(ctx, req.FolderID, created)
 		return personalPodsErrorFromRequestError(reqErr)
 	}
 
+	if e := h.completePodOperation(ctx); e != nil {
+		return personalPodsErrorFromRequestError(e)
+	}
 	return nil
 }
 
 func (r *PersonalPodRuntime) CleanupFailedProvision(ctx context.Context, folderID uuid.UUID) {
-	r.h.cleanupFailedPodProvision(folderID, nil)
+	r.h.cleanupFailedPodProvision(ctx, folderID, nil)
 }

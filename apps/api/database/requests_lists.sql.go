@@ -27,7 +27,7 @@ LEFT JOIN inventory_items parent
   ON parent.id = ii.parent_id
 LEFT JOIN proxmox_vms pv
   ON pv.inventory_item_id = ir.inventory_item_id
-WHERE r.status IN ('approved', 'executing', 'denied', 'executed', 'execution_failed')
+WHERE r.status IN ('approved', 'executing', 'denied', 'executed', 'execution_failed', 'outcome_unconfirmed')
   AND r.kind = ANY($1::TEXT[])
   AND (
       $2::TEXT = ''
@@ -67,17 +67,19 @@ SELECT
     count(*) FILTER (WHERE status = 'approved')::int AS approved,
     count(*) FILTER (WHERE status = 'denied')::int AS denied,
     count(*) FILTER (WHERE status = 'executed')::int AS executed,
-    count(*) FILTER (WHERE status = 'execution_failed')::int AS execution_failed
+    count(*) FILTER (WHERE status = 'execution_failed')::int AS execution_failed,
+    count(*) FILTER (WHERE status = 'outcome_unconfirmed')::int AS outcome_unconfirmed
 FROM requests
 WHERE kind = ANY($1::TEXT[])
 `
 
 type CountManagerRequestStatusesRow struct {
-	Pending         int32 `json:"pending"`
-	Approved        int32 `json:"approved"`
-	Denied          int32 `json:"denied"`
-	Executed        int32 `json:"executed"`
-	ExecutionFailed int32 `json:"execution_failed"`
+	Pending            int32 `json:"pending"`
+	Approved           int32 `json:"approved"`
+	Denied             int32 `json:"denied"`
+	Executed           int32 `json:"executed"`
+	ExecutionFailed    int32 `json:"execution_failed"`
+	OutcomeUnconfirmed int32 `json:"outcome_unconfirmed"`
 }
 
 func (q *Queries) CountManagerRequestStatuses(ctx context.Context, kinds []string) (CountManagerRequestStatusesRow, error) {
@@ -89,6 +91,7 @@ func (q *Queries) CountManagerRequestStatuses(ctx context.Context, kinds []strin
 		&i.Denied,
 		&i.Executed,
 		&i.ExecutionFailed,
+		&i.OutcomeUnconfirmed,
 	)
 	return i, err
 }
@@ -206,7 +209,7 @@ LEFT JOIN inventory_items parent
 LEFT JOIN proxmox_vms pv
   ON pv.inventory_item_id = ir.inventory_item_id
 WHERE r.requester_principal_id = $1
-  AND r.status IN ('approved', 'executing', 'denied', 'executed', 'execution_failed')
+  AND r.status IN ('approved', 'executing', 'denied', 'executed', 'execution_failed', 'outcome_unconfirmed')
   AND (
       $2::TEXT = ''
       OR r.kind ILIKE '%' || $2::TEXT || '%'
@@ -278,7 +281,7 @@ LEFT JOIN inventory_items parent
   ON parent.id = ii.parent_id
 LEFT JOIN proxmox_vms pv
   ON pv.inventory_item_id = ir.inventory_item_id
-WHERE r.status IN ('approved', 'executing', 'denied', 'executed', 'execution_failed')
+WHERE r.status IN ('approved', 'executing', 'denied', 'executed', 'execution_failed', 'outcome_unconfirmed')
   AND r.kind = ANY($1::TEXT[])
   AND (
       $2::TEXT = ''
@@ -731,7 +734,7 @@ LEFT JOIN inventory_items parent
 LEFT JOIN proxmox_vms pv
   ON pv.inventory_item_id = ir.inventory_item_id
 WHERE r.requester_principal_id = $1
-  AND r.status IN ('approved', 'executing', 'denied', 'executed', 'execution_failed')
+  AND r.status IN ('approved', 'executing', 'denied', 'executed', 'execution_failed', 'outcome_unconfirmed')
   AND (
       $2::TEXT = ''
       OR r.kind ILIKE '%' || $2::TEXT || '%'

@@ -43,7 +43,11 @@ export function PodCloneCard({
         <PodHeaderActions
           podTitle={pod.title}
           clonedPod={clonedPod}
-          disabled={actionsDisabled}
+          disabled={
+            actionsDisabled ||
+            clonedPod.status === "busy" ||
+            clonedPod.status === "needs_review"
+          }
           onReclone={onReclone}
           onClonedPodChange={onClonedPodChange}
         />
@@ -54,7 +58,11 @@ export function PodCloneCard({
       <PodVms
         network={clonedPod.network}
         vms={clonedPod.vms}
-        readOnly={actionsDisabled}
+        readOnly={
+          actionsDisabled ||
+          clonedPod.status === "busy" ||
+          clonedPod.status === "needs_review"
+        }
       />
       <CardFooter className="border-t text-muted-foreground">
         <div className="flex min-w-0 flex-wrap items-center gap-2">

@@ -7,17 +7,20 @@ import (
 	"time"
 
 	"github.com/MaxwellCaron/kamino/database"
+	"github.com/MaxwellCaron/kamino/internal/inventory"
 	"github.com/MaxwellCaron/kamino/internal/inventory/poolmapping"
 	"github.com/MaxwellCaron/kamino/internal/proxmox"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // InventoryImporter syncs Proxmox pools and VMs into the inventory database.
 type InventoryImporter struct {
-	db     *pgxpool.Pool
-	client *proxmox.Client
+	db       *pgxpool.Pool
+	client   *proxmox.Client
+	notifier *inventory.Notifier
 }
 
 const (
@@ -26,7 +29,7 @@ const (
 )
 
 func NewInventoryImporter(db *pgxpool.Pool, client *proxmox.Client) *InventoryImporter {
-	return &InventoryImporter{db: db, client: client}
+	return &InventoryImporter{db: db, client: client, notifier: inventory.NewNotifier(db)}
 }
 
 // SyncVM waits for a specific VM config to become available in Proxmox, then
@@ -37,70 +40,30 @@ func (s *InventoryImporter) SyncVM(
 	node string,
 	vmid int,
 	gt proxmox.GuestType,
+	expectedUUID uuid.UUID,
 ) (uuid.UUID, error) {
 	syncCtx, cancel := context.WithTimeout(ctx, singleVMSyncTimeout)
 	defer cancel()
 
+	at := time.Now()
 	summary, err := s.waitForVMConfigSummary(syncCtx, gt, node, vmid)
 	if err != nil {
 		return uuid.Nil, err
 	}
 
-	if err := s.persistVMConfigSummary(syncCtx, parentID, node, vmid, gt, summary, false); err != nil {
+	if summary.UpstreamUUID != expectedUUID {
+		return uuid.Nil, fmt.Errorf("VM %d has a different identity from the provisioned guest", vmid)
+	}
+	guests, err := s.client.GetVMs(syncCtx)
+	if err != nil {
 		return uuid.Nil, err
 	}
-
-	row, err := database.New(s.db).GetProxmoxVMByIdentity(syncCtx, database.GetProxmoxVMByIdentityParams{UpstreamUuid: summary.UpstreamUUID, Vmid: int32(vmid)})
-	if err != nil {
-		return uuid.Nil, fmt.Errorf("loading synced vm %d on node %s: %w", vmid, node, err)
-	}
-
-	return row.InventoryItemID, nil
-}
-
-// importVM reads an existing guest without modifying its Proxmox configuration.
-func (s *InventoryImporter) importVM(ctx context.Context, parentID uuid.UUID, node string, vmid int, gt proxmox.GuestType) error {
-	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
-	defer cancel()
-	summary, err := s.client.GetVMConfigSummary(ctx, gt, node, vmid)
-	if err != nil {
-		return fmt.Errorf("reading vm %d on node %s: %w", vmid, node, err)
-	}
-	return s.persistVMConfigSummary(ctx, parentID, node, vmid, gt, summary, true)
-}
-
-func ensureFolderPath(ctx context.Context, q *database.Queries, rootID uuid.UUID, path []string) (uuid.UUID, error) {
-	currentID := rootID
-	for _, segment := range path {
-		if segment == "" {
-			continue
+	for _, guest := range guests {
+		if guest.VMID == vmid && guest.Node == node && guest.Type == string(gt) {
+			return s.persistObservation(syncCtx, guestObservation{VM: guest, summary: summary}, parentID, uuid.Nil, at, provisionGuest)
 		}
-
-		nextID, err := ensureChildFolder(ctx, q, currentID, segment)
-		if err != nil {
-			return uuid.Nil, err
-		}
-		currentID = nextID
 	}
-
-	return currentID, nil
-}
-
-func ensureChildFolder(ctx context.Context, q *database.Queries, parentID uuid.UUID, name string) (uuid.UUID, error) {
-	id, err := q.GetChildFolderByName(ctx, database.GetChildFolderByNameParams{
-		ParentID: &parentID,
-		Name:     name,
-	})
-	if err == nil {
-		return id, nil
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return uuid.Nil, err
-	}
-	return q.CreateChildFolder(ctx, database.CreateChildFolderParams{
-		ParentID: &parentID,
-		Name:     name,
-	})
+	return uuid.Nil, fmt.Errorf("provisioned guest %d is not visible on %s", vmid, node)
 }
 
 func ensureRootFolder(ctx context.Context, q *database.Queries) (uuid.UUID, error) {
@@ -128,137 +91,148 @@ func ensureRootFolder(ctx context.Context, q *database.Queries) (uuid.UUID, erro
 	return id, nil
 }
 
-func (s *InventoryImporter) persistVMConfigSummary(ctx context.Context, parentID uuid.UUID, node string, vmid int, gt proxmox.GuestType, summary *proxmox.VMConfigSummary, imported bool) error {
-	tx, err := s.db.Begin(ctx)
+// RefreshVM reads the provider after a command, retaining the original inventory identity and ACL parent.
+func (s *InventoryImporter) RefreshVM(ctx context.Context, itemID uuid.UUID) error {
+	at := time.Now()
+	q := database.New(s.db)
+	stored, err := q.GetProxmoxVMByInventoryItemID(ctx, itemID)
 	if err != nil {
-		return fmt.Errorf("beginning sync tx for vm %d on node %s: %w", vmid, node, err)
+		return err
 	}
-	defer tx.Rollback(ctx)
-
-	q := database.New(s.db).WithTx(tx)
-	if imported {
-		if err := q.EnableProxmoxInventoryImport(ctx); err != nil {
-			return fmt.Errorf("enabling upstream inventory import: %w", err)
+	vms, err := s.client.GetVMs(ctx)
+	if err != nil {
+		return err
+	}
+	for _, vm := range vms {
+		if vm.VMID != int(stored.Vmid) {
+			continue
 		}
+		obs := s.readGuest(ctx, vm)
+		if obs.err != nil {
+			return obs.err
+		}
+		_, err := s.persistObservation(ctx, obs, uuid.Nil, itemID, at, refreshGuest)
+		return err
 	}
-	if err := syncVMConfigSummary(ctx, q, parentID, node, vmid, gt, summary); err != nil {
-		return fmt.Errorf("syncing vm %d on node %s: %w", vmid, node, err)
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("committing sync for vm %d on node %s: %w", vmid, node, err)
-	}
-
-	return nil
+	return fmt.Errorf("guest %d was not visible in Proxmox", stored.Vmid)
 }
 
-func syncVMConfigSummary(
-	ctx context.Context,
-	q *database.Queries,
-	parentID uuid.UUID,
-	node string,
-	vmid int,
-	gt proxmox.GuestType,
-	summary *proxmox.VMConfigSummary,
-) error {
-	if summary == nil {
-		return fmt.Errorf("vm config summary is required")
-	}
+func observedTime(t time.Time) pgtype.Timestamptz {
+	return pgtype.Timestamptz{Time: t, Valid: true}
+}
 
-	existingByIdentity, err := q.GetProxmoxVMByIdentity(ctx, database.GetProxmoxVMByIdentityParams{UpstreamUuid: summary.UpstreamUUID, Vmid: int32(vmid)})
-	switch {
-	case err == nil:
-	case errors.Is(err, pgx.ErrNoRows):
-		existingByIdentity = database.GetProxmoxVMByIdentityRow{}
-	default:
-		return fmt.Errorf("looking up VM by upstream uuid and VMID: %w", err)
-	}
+type observationPurpose int
 
-	existingByLocator, err := q.GetProxmoxVMByNodeVMID(ctx, database.GetProxmoxVMByNodeVMIDParams{
-		Node: node,
-		Vmid: int32(vmid),
-	})
-	switch {
-	case err == nil:
-	case errors.Is(err, pgx.ErrNoRows):
-		existingByLocator = database.GetProxmoxVMByNodeVMIDRow{}
-	default:
-		return fmt.Errorf("looking up VM by node/vmid: %w", err)
-	}
+const (
+	scanGuest observationPurpose = iota
+	provisionGuest
+	refreshGuest
+)
 
-	if existingByLocator.InventoryItemID != uuid.Nil &&
-		(existingByLocator.UpstreamUuid != summary.UpstreamUUID || existingByLocator.GuestType != string(gt)) {
-		return fmt.Errorf("VMID %d on node %s has a different upstream identity; existing inventory item %s was preserved and requires manual reconciliation", vmid, node, existingByLocator.InventoryItemID)
+func (s *InventoryImporter) persistObservation(ctx context.Context, obs guestObservation, parentID, expectedID uuid.UUID, at time.Time, purpose observationPurpose) (uuid.UUID, error) {
+	if obs.summary == nil {
+		return uuid.Nil, fmt.Errorf("missing guest configuration for %s/%d", obs.Node, obs.VMID)
 	}
-	if existingByIdentity.InventoryItemID != uuid.Nil && existingByIdentity.GuestType != string(gt) {
-		return fmt.Errorf("VMID %d upstream identity conflicts with another guest type; inventory item %s was preserved", vmid, existingByIdentity.InventoryItemID)
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return uuid.Nil, err
 	}
-
-	if existingByIdentity.InventoryItemID == uuid.Nil && existingByLocator.InventoryItemID == uuid.Nil {
-		itemID, err := q.CreateVMItem(ctx, database.CreateVMItemParams{
-			ParentID: &parentID,
-			Name:     summary.Name,
-		})
+	defer tx.Rollback(ctx)
+	q := database.New(tx)
+	if err := q.LockGuestObservation(ctx, int32(obs.VMID)); err != nil {
+		return uuid.Nil, err
+	}
+	if purpose == scanGuest {
+		pending, err := q.HasGuestProvisioningOperation(ctx, int32(obs.VMID))
 		if err != nil {
-			return fmt.Errorf("creating inventory item: %w", err)
+			return uuid.Nil, err
 		}
-
-		if err := q.InsertProxmoxVM(ctx, database.InsertProxmoxVMParams{
-			InventoryItemID: itemID,
-			Node:            node,
-			Vmid:            int32(vmid),
-			GuestType:       string(gt),
-			UpstreamUuid:    summary.UpstreamUUID,
-			IsTemplate:      summary.IsTemplate,
-			CpuCount:        &summary.CPUCount,
-			MemoryMb:        &summary.MemoryMB,
-			DiskGb:          summary.DiskGB,
-		}); err != nil {
-			return fmt.Errorf("inserting proxmox_vms: %w", err)
+		if pending {
+			return uuid.Nil, fmt.Errorf("VMID %d has a provisioning operation in progress", obs.VMID)
 		}
-
-		return applyImportedVMNotes(ctx, q, itemID, summary.Notes)
 	}
-
-	existing := existingByIdentity
-	diskGB := summary.DiskGB
-	if diskGB == nil {
-		diskGB = existing.DiskGb
+	rows, err := q.ListVMObservationsByVMID(ctx, int32(obs.VMID))
+	if err != nil {
+		return uuid.Nil, err
 	}
-
-	if err := q.UpdateProxmoxVM(ctx, database.UpdateProxmoxVMParams{
-		InventoryItemID: existing.InventoryItemID,
-		Node:            node,
-		Vmid:            int32(vmid),
-		GuestType:       string(gt),
-		UpstreamUuid:    summary.UpstreamUUID,
-		IsTemplate:      summary.IsTemplate,
-		CpuCount:        &summary.CPUCount,
-		MemoryMb:        &summary.MemoryMB,
-		DiskGb:          diskGB,
+	if len(rows) > 1 {
+		return uuid.Nil, fmt.Errorf("VMID %d has ambiguous inventory mappings", obs.VMID)
+	}
+	var itemID uuid.UUID
+	summary := obs.summary
+	if len(rows) == 1 {
+		stored := rows[0]
+		if !obs.matchesGuest(stored.UpstreamUuid, stored.GuestType, stored.Node, stored.ObservationStatus) {
+			return uuid.Nil, fmt.Errorf("VMID %d has a different or uncertain identity; inventory item %s was preserved", obs.VMID, stored.InventoryItemID)
+		}
+		itemID = stored.InventoryItemID
+		if expectedID != uuid.Nil && expectedID != itemID {
+			return uuid.Nil, fmt.Errorf("inventory mapping changed for VMID %d", obs.VMID)
+		}
+		if stored.LastCheckedAt.Valid && stored.LastCheckedAt.Time.After(at) {
+			return itemID, nil
+		}
+		disk := summary.DiskGB
+		if disk == nil {
+			disk = stored.DiskGb
+		}
+		err = q.UpdateProxmoxVM(ctx, database.UpdateProxmoxVMParams{
+			InventoryItemID: itemID, Node: obs.Node, Vmid: int32(obs.VMID), GuestType: obs.Type, UpstreamUuid: summary.UpstreamUUID,
+			IsTemplate: summary.IsTemplate, CpuCount: &summary.CPUCount, MemoryMb: &summary.MemoryMB, DiskGb: disk,
+		})
+		if err == nil && purpose == provisionGuest && parentID != uuid.Nil {
+			err = q.UpdateInventoryItemParent(ctx, database.UpdateInventoryItemParentParams{ID: itemID, ParentID: &parentID})
+		}
+		if err == nil {
+			err = q.UpdateInventoryItemName(ctx, database.UpdateInventoryItemNameParams{Name: summary.Name, ID: itemID})
+		}
+	} else {
+		if expectedID != uuid.Nil {
+			return uuid.Nil, fmt.Errorf("inventory item %s no longer exists", expectedID)
+		}
+		if purpose == scanGuest {
+			if err = q.EnableProxmoxInventoryImport(ctx); err != nil {
+				return uuid.Nil, err
+			}
+		}
+		if parentID == uuid.Nil {
+			if obs.Pool != "" {
+				parentID, err = q.GetBoundFolderForPool(ctx, &obs.Pool)
+				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+					return uuid.Nil, err
+				}
+			}
+			if parentID == uuid.Nil {
+				parentID, err = ensureRootFolder(ctx, q)
+				if err != nil {
+					return uuid.Nil, err
+				}
+			}
+		}
+		itemID, err = q.CreateVMItem(ctx, database.CreateVMItemParams{ParentID: &parentID, Name: summary.Name})
+		if err == nil {
+			err = q.InsertProxmoxVM(ctx, database.InsertProxmoxVMParams{
+				InventoryItemID: itemID, Node: obs.Node, Vmid: int32(obs.VMID), GuestType: obs.Type, UpstreamUuid: summary.UpstreamUUID,
+				IsTemplate: summary.IsTemplate, CpuCount: &summary.CPUCount, MemoryMb: &summary.MemoryMB, DiskGb: summary.DiskGB,
+			})
+		}
+	}
+	if err != nil {
+		return uuid.Nil, err
+	}
+	if err = applyImportedVMNotes(ctx, q, itemID, summary.Notes); err != nil {
+		return uuid.Nil, err
+	}
+	if err = q.RecordPresentGuest(ctx, database.RecordPresentGuestParams{
+		ItemID: itemID, PoolID: obs.Pool, ObservedAt: observedTime(at),
 	}); err != nil {
-		return fmt.Errorf("updating proxmox_vms: %w", err)
+		return uuid.Nil, err
 	}
 
-	if existing.ParentID == nil || *existing.ParentID != parentID {
-		if err := q.UpdateInventoryItemParent(ctx, database.UpdateInventoryItemParentParams{
-			ParentID: &parentID,
-			ID:       existing.InventoryItemID,
-		}); err != nil {
-			return fmt.Errorf("updating inventory item parent: %w", err)
-		}
+	if err = s.notifier.Notify(ctx, tx, inventory.Event{Scope: "tree", ItemID: &itemID}); err != nil {
+		return uuid.Nil, err
 	}
-
-	if existing.Name != summary.Name {
-		if err := q.UpdateInventoryItemName(ctx, database.UpdateInventoryItemNameParams{
-			Name: summary.Name,
-			ID:   existing.InventoryItemID,
-		}); err != nil {
-			return fmt.Errorf("updating inventory item name: %w", err)
-		}
-	}
-
-	return applyImportedVMNotes(ctx, q, existing.InventoryItemID, summary.Notes)
+	return itemID, tx.Commit(ctx)
 }
 
 func (s *InventoryImporter) waitForVMConfigSummary(

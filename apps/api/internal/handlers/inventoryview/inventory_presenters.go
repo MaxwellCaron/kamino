@@ -34,6 +34,9 @@ func BuildTree(
 
 		if row.Node != nil {
 			node.VM = toVMDetail(row.Node, row.Vmid, row.GuestType, row.IsTemplate, row.Notes, row.CpuCount, row.MemoryMb, row.DiskGb)
+			node.VM.ObservationStatus = row.ObservationStatus
+			node.VM.LastSeenAt = httpx.OptionalTime(row.LastSeenAt)
+			node.VM.ObservedPoolID = row.ObservedPoolID
 			node.VM.Addresses = addressesByItemID[row.ID]
 		}
 
@@ -95,6 +98,9 @@ func BuildInventoryItem(row database.GetInventoryItemWithPermissionsRow) Invento
 			row.MemoryMb,
 			row.DiskGb,
 		)
+		item.VM.ObservationStatus = row.ObservationStatus
+		item.VM.LastSeenAt = httpx.OptionalTime(row.LastSeenAt)
+		item.VM.ObservedPoolID = row.ObservedPoolID
 	}
 
 	return item

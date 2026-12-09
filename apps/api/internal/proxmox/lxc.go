@@ -2,6 +2,7 @@ package proxmox
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,6 +14,26 @@ var lxcUUIDNamespace = uuid.MustParse("a2f6a4d8-3c5e-4b0f-9a37-5b2d94e60c11")
 
 func lxcUpstreamUUID(vmid int) uuid.UUID {
 	return uuid.NewSHA1(lxcUUIDNamespace, fmt.Appendf(nil, "lxc/%d", vmid))
+}
+
+var containerUIDPattern = regexp.MustCompile(`^[a-z2-7]{20}$`)
+
+func containerIdentity(meta string, vmid int) (uuid.UUID, bool, error) {
+	var uid string
+	for entry := range strings.SplitSeq(meta, ",") {
+		key, value, ok := strings.Cut(entry, "=")
+		if !ok || key != "uid" {
+			continue
+		}
+		if uid != "" || !containerUIDPattern.MatchString(value) {
+			return uuid.Nil, false, ErrVMIdentityInvalid
+		}
+		uid = value
+	}
+	if uid == "" {
+		return lxcUpstreamUUID(vmid), false, nil
+	}
+	return uuid.NewSHA1(lxcUUIDNamespace, []byte("uid/"+uid)), true, nil
 }
 
 func parseLXCConfigSummary(data map[string]any, vmid int) (*VMConfigSummary, error) {
@@ -33,14 +54,19 @@ func parseLXCConfigSummary(data map[string]any, vmid int) (*VMConfigSummary, err
 		diskGB = float64(sizeGB)
 	}
 
+	id, hasUID, err := containerIdentity(getStringValue(data["meta"]), vmid)
+	if err != nil {
+		return nil, err
+	}
 	return &VMConfigSummary{
-		Name:         name,
-		IsTemplate:   getIntValue(data["template"]) == 1,
-		UpstreamUUID: lxcUpstreamUUID(vmid),
-		CPUCount:     int32(cores),
-		MemoryMB:     int32(memoryMB),
-		DiskGB:       &diskGB,
-		Notes:        getStringValue(data["description"]),
+		HasContainerUID: hasUID,
+		Name:            name,
+		IsTemplate:      getIntValue(data["template"]) == 1,
+		UpstreamUUID:    id,
+		CPUCount:        int32(cores),
+		MemoryMB:        int32(memoryMB),
+		DiskGB:          &diskGB,
+		Notes:           getStringValue(data["description"]),
 	}, nil
 }
 

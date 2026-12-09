@@ -80,10 +80,10 @@ func ResolveVerifiedVMItem(
 		}
 	}
 
-	return verifyVMRecordIdentity(ctx, px, record)
+	return VerifyVMRecordIdentity(ctx, px, record)
 }
 
-func verifyVMRecordIdentity(
+func VerifyVMRecordIdentity(
 	ctx context.Context,
 	px vmIdentityReader,
 	record authorization.VMRecord,
@@ -111,19 +111,6 @@ func verifyVMRecordIdentity(
 	}
 
 	return VerifiedVMTargetFromRecord(record), nil
-}
-
-func VerifyVMRecordIdentityForAction(
-	ctx context.Context,
-	px vmIdentityReader,
-	record authorization.VMRecord,
-	allowMissingUpstream bool,
-) (vmactions.Target, *httpx.RequestError) {
-	target, reqErr := verifyVMRecordIdentity(ctx, px, record)
-	if allowMissingUpstream && reqErr != nil && proxmox.IsMissingVMError(reqErr.Err) {
-		return VerifiedVMTargetFromRecord(record), nil
-	}
-	return target, reqErr
 }
 
 func VerifiedVMTargetFromRecord(record authorization.VMRecord) vmactions.Target {

@@ -108,9 +108,11 @@ Kamino does not run it after every inventory mutation elsewhere in the app.
    removals) to apply your selection.
 5. Review the per-item outcome after applying.
 
-Do not select drift you cannot explain. Resolve any blocked removals before
-applying related changes. Sync imports only the changes you select — it does
-not force Kamino to match Proxmox wholesale.
+Sync preserves inventory folder placement and ACL inheritance when a guest changes pools.
+An administrator can use **Pool binding** on a folder to choose a pool for future guests.
+An identity conflict requires review in Proxmox. Confirmed missing guests with local references retain their inventory records.
+
+The published pods page lists interrupted operations with their VMIDs and observed tasks. Reconcile the listed resources before resolving the review. A request marked **Outcome unconfirmed** retains its history while Kamino checks any recorded Proxmox task.
 
 ## Audit logs
 

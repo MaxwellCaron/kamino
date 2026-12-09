@@ -68,67 +68,22 @@ RETURNING
     created_at,
     updated_at;
 
--- name: MarkRequestExecuted :one
-UPDATE requests
-SET
-    status = 'executed',
-    executed_at = now(),
-    execution_error = NULL
-WHERE id = $1
-  AND status = 'executing'
-RETURNING
-    id,
-    family,
-    kind,
-    requester_principal_id,
-    reviewer_principal_id,
-    status,
-    reviewed_at,
-    execution_started_at,
-    executed_at,
-    canceled_at,
-    execution_error,
-    created_at,
-    updated_at;
+-- name: RecordRequestTask :one
+UPDATE requests SET task_node = $2, task_upid = $3
+WHERE id = $1 AND status = 'executing' AND task_upid IS NULL
+RETURNING id;
 
--- name: MarkRequestExecutionFailed :one
-UPDATE requests
-SET
-    status = 'execution_failed',
-    executed_at = now(),
-    execution_error = $2
-WHERE id = $1
-  AND status = 'executing'
-RETURNING
-    id,
-    family,
-    kind,
-    requester_principal_id,
-    reviewer_principal_id,
-    status,
-    reviewed_at,
-    execution_started_at,
-    executed_at,
-    canceled_at,
-    execution_error,
-    created_at,
-    updated_at;
+-- name: SetRequestOutcome :one
+UPDATE requests SET status = @outcome,
+    executed_at = CASE WHEN @outcome::request_status = 'outcome_unconfirmed' THEN NULL ELSE now() END,
+    execution_error = sqlc.narg(error_message)
+WHERE id = @id AND status = @previous_status
+RETURNING id;
 
--- name: ListExecutingRequests :many
-SELECT
-    id,
-    family,
-    kind,
-    requester_principal_id,
-    reviewer_principal_id,
-    status,
-    reviewed_at,
-    execution_started_at,
-    executed_at,
-    canceled_at,
-    execution_error,
-    created_at,
-    updated_at
-FROM requests
-WHERE status = 'executing'
-ORDER BY execution_started_at ASC, id ASC;
+-- name: ListRequestExecutionsForRecovery :many
+SELECT r.id, r.kind, r.status, r.requester_principal_id, r.task_node, r.task_upid, ir.inventory_item_id
+FROM requests r
+LEFT JOIN inventory_requests ir ON ir.request_id = r.id
+WHERE r.status = 'executing'
+   OR (r.status = 'outcome_unconfirmed' AND r.task_upid IS NOT NULL)
+ORDER BY r.execution_started_at, r.id;

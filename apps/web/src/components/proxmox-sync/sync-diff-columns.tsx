@@ -13,8 +13,7 @@ export function getSyncDiffColumns(): Array<
 > {
   return [
     createRowSelectionColumn<SyncChange>((change) => change.name, {
-      isRowDisabled: (change) =>
-        change.kind === "remove" && change.removable === false,
+      isRowDisabled: (change) => !change.actionable,
     }),
     {
       id: "kind",

@@ -112,9 +112,10 @@ func unexpectedStatusError(resp *http.Response, path string) error {
 }
 
 type apiStatusError struct {
-	statusCode int
-	message    string
-	cause      error
+	responseBody string
+	statusCode   int
+	message      string
+	cause        error
 }
 
 func (e *apiStatusError) Error() string { return e.message }
@@ -131,7 +132,7 @@ func unexpectedStatusErrorWithBody(statusCode int, path string, body string) err
 	if detail == "" {
 		return &apiStatusError{statusCode: statusCode, message: fmt.Sprintf("unexpected status %d for %s", statusCode, path)}
 	}
-	return &apiStatusError{statusCode: statusCode, message: fmt.Sprintf("unexpected status %d for %s: %s", statusCode, path, detail)}
+	return &apiStatusError{statusCode: statusCode, responseBody: detail, message: fmt.Sprintf("unexpected status %d for %s: %s", statusCode, path, detail)}
 }
 
 func (c *Client) filterNodes(nodes []Node) []Node {
@@ -216,14 +217,27 @@ func (c *Client) newRequest(ctx context.Context, method, path string, form url.V
 func (c *Client) do(req *http.Request, result any) error {
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
+		if req.Method != http.MethodGet {
+			return fmt.Errorf("%w: %w", ErrOutcomeUnconfirmed, err)
+		}
 		return fmt.Errorf("executing request: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return unexpectedStatusError(resp, req.URL.RequestURI())
+		err := unexpectedStatusError(resp, req.URL.RequestURI())
+		if req.Method != http.MethodGet {
+			switch resp.StatusCode {
+			case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+				return fmt.Errorf("%w: %w", ErrOutcomeUnconfirmed, err)
+			}
+		}
+		return err
 	}
 	if result != nil {
 		if err := json.NewDecoder(resp.Body).Decode(result); err != nil {
+			if req.Method != http.MethodGet {
+				return fmt.Errorf("%w: decoding response: %w", ErrOutcomeUnconfirmed, err)
+			}
 			return fmt.Errorf("decoding response: %w", err)
 		}
 	}

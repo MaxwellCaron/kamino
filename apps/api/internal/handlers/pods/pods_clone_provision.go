@@ -48,6 +48,13 @@ func (h *PodsHandler) clonePublishedPod(
 		}
 	}
 
+	unavailable, err := h.unavailableTemplates(ctx, q, []uuid.UUID{pod.ID})
+	if err != nil {
+		return database.ClonedPods{}, checkpointError(err)
+	}
+	if unavailable[pod.ID] {
+		return database.ClonedPods{}, &httpx.RequestError{Status: http.StatusConflict, UserMessage: "A pod template is unavailable. Repair or republish the pod before cloning."}
+	}
 	publishedVMs, err := q.ListPublishedPodVMsForClone(ctx, pod.ID)
 	if err != nil {
 		return database.ClonedPods{}, &httpx.RequestError{
@@ -77,9 +84,18 @@ func (h *PodsHandler) clonePublishedPod(
 		}
 	}
 
+	ctx, journalErr := h.beginCatalogClone(ctx, pod, principalID)
+	if journalErr != nil {
+		return database.ClonedPods{}, journalErr
+	}
+	defer h.reviewUnfinishedPodOperation(ctx)
 	targetFolderID, err := h.Service.CreateFolder(ctx, pod.SourceFolderID, folderName)
 	if err != nil {
 		return database.ClonedPods{}, inventoryRequestError(err)
+	}
+
+	if err := q.SetPodOperationFolder(ctx, database.SetPodOperationFolderParams{ID: podOperationID(ctx), FolderID: &targetFolderID}); err != nil {
+		return database.ClonedPods{}, checkpointError(err)
 	}
 
 	var batch *vmidalloc.Batch
@@ -87,7 +103,7 @@ func (h *PodsHandler) clonePublishedPod(
 	provisioned := false
 	defer func() {
 		if !provisioned {
-			h.cleanupFailedPodProvision(targetFolderID, created)
+			h.cleanupFailedPodProvision(ctx, targetFolderID, created)
 		}
 		batch.Release()
 	}()
@@ -155,11 +171,12 @@ func (h *PodsHandler) clonePublishedPod(
 		return database.ClonedPods{}, reqErr
 	}
 
+	// A lost COMMIT response can mean membership is already durable.
+	provisioned = true
 	if reqErr := h.recordClonedPodDetails(ctx, clone, results); reqErr != nil {
 		return database.ClonedPods{}, reqErr
 	}
 
-	provisioned = true
 	return clone, nil
 }
 
@@ -172,6 +189,13 @@ func (h *PodsHandler) reclonePublishedPod(
 	progress.Set(podprogress.CloneStepFetching, "Fetching virtual machines in pod.")
 
 	q := database.New(h.DB)
+	unavailable, err := h.unavailableTemplates(ctx, q, []uuid.UUID{clone.PodID})
+	if err != nil {
+		return database.ClonedPods{}, checkpointError(err)
+	}
+	if unavailable[clone.PodID] {
+		return database.ClonedPods{}, &httpx.RequestError{Status: http.StatusConflict, UserMessage: "A pod template is unavailable. Repair or republish the pod before cloning."}
+	}
 	publishedVMs, err := q.ListPublishedPodVMsForClone(ctx, clone.PodID)
 	if err != nil {
 		return database.ClonedPods{}, &httpx.RequestError{
@@ -208,6 +232,11 @@ func (h *PodsHandler) reclonePublishedPod(
 		}
 	}
 
+	ctx, journalErr := h.beginPodOperation(ctx, "Reclone pod", cloneScope(clone.PodID, clone.UserPrincipalID), &clone.FolderID)
+	if journalErr != nil {
+		return database.ClonedPods{}, journalErr
+	}
+	defer h.reviewUnfinishedPodOperation(ctx)
 	progress.Set(podprogress.CloneStepCloning, "Deleting existing cloned pod virtual machines.")
 	if reqErr := h.deleteExistingClonedPodVMs(ctx, q, clone.ID); reqErr != nil {
 		return database.ClonedPods{}, reqErr
@@ -218,7 +247,7 @@ func (h *PodsHandler) reclonePublishedPod(
 	provisioned := false
 	defer func() {
 		if !provisioned {
-			h.cleanupFailedPodProvision(uuid.Nil, created)
+			h.cleanupFailedPodProvision(ctx, uuid.Nil, created)
 		}
 		batch.Release()
 	}()
@@ -262,11 +291,12 @@ func (h *PodsHandler) reclonePublishedPod(
 		return database.ClonedPods{}, reqErr
 	}
 
+	// A lost COMMIT response can mean membership is already durable.
+	provisioned = true
 	if reqErr := h.recordReclonedPodVMs(ctx, clone.ID, results); reqErr != nil {
 		return database.ClonedPods{}, reqErr
 	}
 
-	provisioned = true
 	return clone, nil
 }
 
@@ -324,14 +354,12 @@ func (h *PodsHandler) deleteExistingClonedPodVMs(
 	}
 
 	for _, row := range rows {
-		if row.Node != nil && row.Vmid != nil {
-			if err := h.deleteClonedPodProxmoxVM(ctx, *row.Node, int(*row.Vmid)); err != nil {
-				return &httpx.RequestError{
-					Status:      http.StatusBadGateway,
-					UserMessage: "failed to delete cloned pod virtual machine",
-					Operation:   "delete cloned pod VM for reclone",
-					Err:         err,
-				}
+		if err := h.deletePodVMByInventory(ctx, row.InventoryItemID, row.Name); err != nil {
+			return &httpx.RequestError{
+				Status:      http.StatusBadGateway,
+				UserMessage: "failed to delete cloned pod virtual machine",
+				Operation:   "delete cloned pod VM for reclone",
+				Err:         err,
 			}
 		}
 		if err := h.Service.DeleteInventoryVM(ctx, row.InventoryItemID); err != nil {

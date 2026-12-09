@@ -22,6 +22,7 @@ import (
 )
 
 type vmCreateProxmox interface {
+	proxmox.VMIdentityReader
 	GetNodes(ctx context.Context) ([]proxmox.Node, error)
 	ResolvePrimaryNode(ctx context.Context) (proxmox.Node, error)
 	GetCreateStorages(ctx context.Context, node string) (diskStorages []proxmox.Storage, isoStorages []proxmox.Storage, err error)
@@ -37,7 +38,7 @@ type vmCreateProxmox interface {
 	GetVNets(ctx context.Context) ([]proxmox.VNet, error)
 	GetOptimalNode(ctx context.Context) (proxmox.Node, error)
 	CreateVM(ctx context.Context, node string, params map[string]string) error
-	SyncVMPoolMembership(ctx context.Context, node string, vmid int, desiredPool string, path []string) error
+	SyncVMPoolMembership(ctx context.Context, node string, vmid int, desiredPool string) error
 	DeleteVM(ctx context.Context, gt proxmox.GuestType, node string, vmid int) error
 }
 

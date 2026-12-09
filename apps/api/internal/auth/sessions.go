@@ -67,7 +67,7 @@ func (m *SessionManager) CreateSession(
 	}
 
 	q := database.New(m.store)
-	if err := q.CreateAuthSession(ctx, database.CreateAuthSessionParams{
+	created, err := q.CreateAuthSession(ctx, database.CreateAuthSessionParams{
 		ID:          session.ID,
 		PrincipalID: session.PrincipalID,
 		TokenHash:   tokenHash,
@@ -75,8 +75,12 @@ func (m *SessionManager) CreateSession(
 		UserAgent:   optionalText(userAgent),
 		IpAddress:   optionalText(ipAddress),
 		ExpiresAt:   timestamptz(session.ExpiresAt),
-	}); err != nil {
+	})
+	if err != nil {
 		return "", Session{}, fmt.Errorf("create auth session: %w", err)
+	}
+	if created == 0 {
+		return "", Session{}, ErrInvalidSession
 	}
 
 	return rawToken, session, nil
@@ -158,7 +162,7 @@ func (m *SessionManager) RefreshSession(
 		ExpiresAt:   now.Add(RefreshTokenDuration),
 	}
 
-	if err := q.CreateAuthSession(ctx, database.CreateAuthSessionParams{
+	created, err := q.CreateAuthSession(ctx, database.CreateAuthSessionParams{
 		ID:          session.ID,
 		PrincipalID: session.PrincipalID,
 		TokenHash:   newHash,
@@ -166,8 +170,12 @@ func (m *SessionManager) RefreshSession(
 		UserAgent:   optionalText(userAgent),
 		IpAddress:   optionalText(ipAddress),
 		ExpiresAt:   timestamptz(session.ExpiresAt),
-	}); err != nil {
+	})
+	if err != nil {
 		return "", Session{}, fmt.Errorf("create rotated auth session: %w", err)
+	}
+	if created == 0 {
+		return "", Session{}, ErrInvalidSession
 	}
 
 	// Fingerprint the predecessor with this request's UA/IP, not its original issuance metadata.

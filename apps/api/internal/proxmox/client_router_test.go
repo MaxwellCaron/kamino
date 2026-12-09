@@ -312,6 +312,10 @@ func TestDeleteVMStopped(t *testing.T) {
 		var requests int
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			requests++
+			if r.URL.Path == "/api2/json/cluster/nextid" {
+				writeAPIResponse(t, w, http.StatusOK, 101)
+				return
+			}
 			if r.Method != http.MethodGet || r.URL.Path != "/api2/json/nodes/node1/qemu/101/status/current" {
 				t.Fatalf("unexpected request: %s %s", r.Method, r.URL.String())
 			}
@@ -322,8 +326,8 @@ func TestDeleteVMStopped(t *testing.T) {
 		if err := NewHTTPTestClient(server).DeleteVMStopped(context.Background(), GuestQEMU, "node1", 101); err != nil {
 			t.Fatalf("DeleteVMStopped() error = %v", err)
 		}
-		if requests != 1 {
-			t.Fatalf("requests = %d, want 1", requests)
+		if requests != 2 {
+			t.Fatalf("requests = %d, want 2", requests)
 		}
 	})
 

@@ -90,7 +90,7 @@ SELECT p.id, p.name
 FROM principals p
 JOIN principal_providers pp
   ON pp.id = p.provider_id
-WHERE p.principal_type = 'group'
+WHERE p.principal_type = 'group' AND p.retired_at IS NULL
   AND pp.provider_type <> 'system'
   AND p.name = ANY($1::TEXT[])
 `

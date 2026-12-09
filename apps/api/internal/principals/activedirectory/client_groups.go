@@ -8,7 +8,7 @@ import (
 	"github.com/go-ldap/ldap/v3"
 )
 
-func (c *Client) CreateGroup(ctx context.Context, name string) (Group, error) {
+func (c *Client) CreateGroup(ctx context.Context, name, description string) (Group, error) {
 	conn, err := c.connect(ctx)
 	if err != nil {
 		return Group{}, err
@@ -21,6 +21,9 @@ func (c *Client) CreateGroup(ctx context.Context, name string) (Group, error) {
 	addReq.Attribute("objectClass", []string{"top", "group"})
 	addReq.Attribute("sAMAccountName", []string{name})
 	addReq.Attribute("displayName", []string{name})
+	if description != "" {
+		addReq.Attribute("description", []string{description})
+	}
 	// -2147483646 = Global security group
 	addReq.Attribute("groupType", []string{"-2147483646"})
 
@@ -40,7 +43,7 @@ func (c *Client) CreateGroup(ctx context.Context, name string) (Group, error) {
 }
 
 // UpdateGroup modifies the display name of an existing group.
-func (c *Client) UpdateGroup(ctx context.Context, dn, name string) error {
+func (c *Client) UpdateGroup(ctx context.Context, dn, name, description string) error {
 	conn, err := c.connect(ctx)
 	if err != nil {
 		return err
@@ -49,6 +52,11 @@ func (c *Client) UpdateGroup(ctx context.Context, dn, name string) error {
 
 	modReq := ldap.NewModifyRequest(dn, nil)
 	modReq.Replace("displayName", []string{name})
+	if description != "" {
+		modReq.Replace("description", []string{description})
+	} else {
+		modReq.Replace("description", nil)
+	}
 
 	if err := conn.Modify(modReq); err != nil {
 		return fmt.Errorf("ldap update group: %w", err)

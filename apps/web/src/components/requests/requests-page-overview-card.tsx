@@ -17,7 +17,7 @@ import {
   formatRequestStatus,
   getRequestStatusClassName,
 } from "@/lib/requests/request-presenters"
-import type { ApiRequestStatus } from "@/lib/requests/request-types"
+import type { ApiManagerRequestStatusCounts } from "@/lib/requests/request-types"
 import { GitPullRequestIcon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { PieCenter } from "@workspace/ui/components/charts/pie-center"
@@ -26,7 +26,7 @@ import { PieSlice } from "@workspace/ui/components/charts/pie-slice"
 import { cn } from "@workspace/ui/lib/utils"
 
 type RequestsPageOverviewCardProps = {
-  statusCounts: Record<ApiRequestStatus, number>
+  statusCounts: ApiManagerRequestStatusCounts
   chartData: Array<{
     label: string
     value: number
@@ -65,7 +65,8 @@ export function RequestsPageOverviewCard({
                 "denied",
                 "executed",
                 "execution_failed",
-              ] as Array<ApiRequestStatus>
+                "outcome_unconfirmed",
+              ] as Array<keyof ApiManagerRequestStatusCounts>
             ).map((status) => {
               const StatusIcon = STATUS_ICONS[status]
 

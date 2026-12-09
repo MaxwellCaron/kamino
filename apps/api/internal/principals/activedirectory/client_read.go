@@ -40,7 +40,7 @@ func newGroupSearchRequest(baseDN string) *ldap.SearchRequest {
 		ldap.ScopeWholeSubtree,
 		ldap.NeverDerefAliases, 0, 0, false,
 		allGroupsFilter(),
-		[]string{"objectSid", "sAMAccountName", "displayName", "distinguishedName", "member", "whenCreated"},
+		[]string{"objectSid", "sAMAccountName", "displayName", "description", "distinguishedName", "member", "whenCreated"},
 		nil,
 	)
 }
@@ -63,11 +63,14 @@ func (c *Client) FetchUsers(ctx context.Context) ([]User, error) {
 		return nil, fmt.Errorf("ldap search users: %w", err)
 	}
 
+	if len(result.Referrals) != 0 {
+		return nil, fmt.Errorf("incomplete LDAP user search: unprocessed referrals")
+	}
 	users := make([]User, 0, len(result.Entries))
 	for _, entry := range result.Entries {
 		user, err := userFromEntry(entry)
 		if err != nil {
-			continue
+			return nil, fmt.Errorf("incomplete LDAP user entry %q: %w", entry.DN, err)
 		}
 		users = append(users, user)
 	}
@@ -146,7 +149,7 @@ func (c *Client) fetchGroupByDN(conn *ldap.Conn, groupDN string) (*Group, error)
 		ldap.ScopeBaseObject,
 		ldap.NeverDerefAliases, 1, 0, false,
 		"(objectClass=group)",
-		[]string{"objectSid", "sAMAccountName", "displayName", "distinguishedName", "member", "whenCreated"},
+		[]string{"objectSid", "sAMAccountName", "displayName", "description", "distinguishedName", "member", "whenCreated"},
 		nil,
 	))
 	if err != nil {
@@ -185,11 +188,14 @@ func (c *Client) fetchGroups(ctx context.Context, baseDN string) ([]Group, error
 		return nil, fmt.Errorf("ldap search groups: %w", err)
 	}
 
+	if len(result.Referrals) != 0 {
+		return nil, fmt.Errorf("incomplete LDAP group search: unprocessed referrals")
+	}
 	groups := make([]Group, 0, len(result.Entries))
 	for _, entry := range result.Entries {
 		group, err := groupFromEntry(entry)
 		if err != nil {
-			continue
+			return nil, fmt.Errorf("incomplete LDAP group entry %q: %w", entry.DN, err)
 		}
 		groups = append(groups, group)
 	}

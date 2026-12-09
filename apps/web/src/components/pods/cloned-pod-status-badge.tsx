@@ -21,9 +21,21 @@ const clonedPodStatuses = [
   "running",
   "partial",
   "stopped",
+  "busy",
+  "needs_review",
 ] as const satisfies ReadonlyArray<ClonedPodStatus>
 
 const statusMap: Record<ClonedPodStatus, ClonedPodStatusConfig> = {
+  busy: {
+    status: "busy",
+    className: "bg-muted text-muted-foreground",
+    description: "A pod operation is in progress.",
+  },
+  needs_review: {
+    status: "needs_review",
+    className: "bg-muted text-muted-foreground",
+    description: "An unfinished pod operation needs administrator review.",
+  },
   running: {
     status: "running",
     className: "bg-primary",
@@ -44,6 +56,7 @@ const statusMap: Record<ClonedPodStatus, ClonedPodStatusConfig> = {
 }
 
 function formatClonedPodStatusLabel(status: ClonedPodStatus): string {
+  if (status === "needs_review") return "Needs review"
   return status.charAt(0).toUpperCase() + status.slice(1)
 }
 

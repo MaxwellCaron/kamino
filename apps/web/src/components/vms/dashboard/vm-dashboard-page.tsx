@@ -7,10 +7,7 @@ import {
   inventoryItemQueryOptions,
   inventoryTreeQueryOptions,
 } from "@/lib/inventory/inventory-api"
-import {
-  vmOverviewQueryOptions,
-  vmStatusQueryOptions,
-} from "@/lib/vms/vm-api"
+import { vmOverviewQueryOptions, vmStatusQueryOptions } from "@/lib/vms/vm-api"
 import { SnapshotsTable } from "@/components/vms/dashboard/snapshot-table"
 import { VmHeader } from "@/components/vms/dashboard/vm-header"
 import { VmNotes } from "@/components/vms/dashboard/vm-notes"
@@ -54,13 +51,15 @@ function getVmDashboardState(
   const vm = node?.vm ?? null
   const isTemplate = vm?.is_template ?? false
   const powerStatus = vm ? vmStatuses?.[vm.vmid] : undefined
+  const available =
+    !!vm && (!vm.observation_status || vm.observation_status === "present")
   const isVmRunning = powerStatus === "running"
 
   return {
     isTemplate,
     powerStatus,
-    shouldFetchOverview: !!vm,
-    shouldFetchResources: !!vm && !isTemplate && isVmRunning,
+    shouldFetchOverview: available,
+    shouldFetchResources: available && !isTemplate && isVmRunning,
     vm,
   }
 }
@@ -204,6 +203,37 @@ export function VmDashboardPage() {
     node,
     vm,
   })
+
+  if (
+    vm &&
+    node &&
+    (vm.observation_status === "missing" ||
+      vm.observation_status === "conflict")
+  ) {
+    return (
+      <section className="space-y-2 px-4 py-6 lg:px-6">
+        <h1 className="text-2xl font-semibold">{node.name}</h1>
+        <p role="status">
+          {vm.observation_status === "missing"
+            ? "This guest is missing from Proxmox."
+            : "This guest’s identity conflicts with the inventory record."}
+        </p>
+        <p className="text-sm text-muted-foreground">
+          VM {vm.vmid} on {vm.node}
+          {vm.last_seen_at && (
+            <>
+              {" "}
+              · Last seen{" "}
+              {new Date(vm.last_seen_at)
+                .toISOString()
+                .replace("T", " ")
+                .slice(0, 19) + " UTC"}
+            </>
+          )}
+        </p>
+      </section>
+    )
+  }
 
   return (
     <div className="@container/main relative flex flex-1 flex-col gap-2">

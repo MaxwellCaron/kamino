@@ -2,11 +2,14 @@ package proxmoxsync
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"sort"
+	"time"
 
 	"github.com/MaxwellCaron/kamino/database"
-	"github.com/MaxwellCaron/kamino/internal/inventory/poolmapping"
+	"github.com/MaxwellCaron/kamino/internal/actionbatch"
 	"github.com/MaxwellCaron/kamino/internal/proxmox"
 	"github.com/google/uuid"
 )
@@ -20,7 +23,7 @@ const (
 )
 
 type SyncFieldChange struct {
-	Field string `json:"field"` // "name" | "template" | "pool"
+	Field string `json:"field"`
 	From  string `json:"from"`
 	To    string `json:"to"`
 }
@@ -37,13 +40,20 @@ type SyncChange struct {
 	Fields     []SyncFieldChange `json:"fields,omitempty"`
 	Blockers   []string          `json:"blockers,omitempty"`
 
-	// Internal fields — not serialised. Used by ApplySync.
-	ItemID   uuid.UUID  `json:"-"`
-	ParentID *uuid.UUID `json:"-"`
-	Pool     string     `json:"-"` // Proxmox pool name, for add placement
+	StoredStatus      string     `json:"observation_status,omitempty"`
+	LastSeenAt        *time.Time `json:"last_seen_at,omitempty"`
+	observation       guestObservation
+	observationStatus string
+	previousNode      string
+	ItemID            uuid.UUID  `json:"-"`
+	ParentID          *uuid.UUID `json:"-"`
+	Pool              string     `json:"-"` // Proxmox pool name, for add placement
 }
 
 type SyncDiff struct {
+	observedAt     time.Time
+	unchanged      []uuid.UUID
+	incomplete     bool
 	Adds           []SyncChange `json:"adds"`
 	Removes        []SyncChange `json:"removes"`
 	Updates        []SyncChange `json:"updates"`
@@ -51,170 +61,159 @@ type SyncDiff struct {
 	Warning        string       `json:"warning,omitempty"`
 }
 
-type dbVMRecord struct {
-	itemID     uuid.UUID
-	parentID   *uuid.UUID
-	name       string
-	isTemplate bool
-	guestType  string
-	pool       string
+type guestObservation struct {
+	proxmox.VM
+	summary *proxmox.VMConfigSummary
+	err     error
 }
 
-// computeSyncDiff builds the diff from pre-fetched slices.
-//
-// blockersFn(inventoryItemID) returns human-readable blocker strings; it is
-// called only for potential removes. Returning (nil, nil) means actionable.
-// This is a standalone function so unit tests can exercise it without a real
-// Proxmox API or database connection.
-func computeSyncDiff(
-	vms []proxmox.VM,
-	dbRows []database.GetAllInventoryItemsRow,
-	blockersFn func(id uuid.UUID) ([]string, error),
-) (SyncDiff, error) {
-	itemIDs := make([]uuid.UUID, 0, len(dbRows))
-	for _, row := range dbRows {
-		if row.Kind != database.InventoryItemKindFolder {
-			itemIDs = append(itemIDs, row.ID)
+func (obs guestObservation) matchesGuest(id uuid.UUID, guestType, node, status string) bool {
+	if guestType != obs.Type || id != obs.summary.UpstreamUUID {
+		return false
+	}
+	// Older containers only expose a VMID. After a move or a confirmed absence, its reuse is ambiguous.
+	return guestType != "lxc" || obs.summary.HasContainerUID || node == obs.Node && status == "present"
+}
+
+func (s *InventoryImporter) readGuest(ctx context.Context, vm proxmox.VM) guestObservation {
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	summary, err := s.client.GetVMConfigSummary(ctx, proxmox.GuestType(vm.Type), vm.Node, vm.VMID)
+	return guestObservation{vm, summary, err}
+}
+
+func fieldValue[T any](v *T) string {
+	if v == nil {
+		return ""
+	}
+	return fmt.Sprint(*v)
+}
+
+func configChanges(obs guestObservation, row database.GetAllInventoryItemsRow) []SyncFieldChange {
+	var fields []SyncFieldChange
+	add := func(name, from, to string) {
+		if from != to {
+			fields = append(fields, SyncFieldChange{Field: name, From: from, To: to})
 		}
 	}
-	placements, err := poolmapping.DesiredVMPoolPlacements(dbRows, itemIDs)
-	if err != nil {
-		return SyncDiff{}, fmt.Errorf("resolving inventory pool placement: %w", err)
+	add("node", *row.Node, obs.Node)
+	add("name", row.Name, obs.summary.Name)
+	add("template", fieldValue(row.IsTemplate), fmt.Sprint(obs.summary.IsTemplate))
+	add("pool", fieldValue(row.ObservedPoolID), obs.Pool)
+	add("CPU", fieldValue(row.CpuCount), fmt.Sprint(obs.summary.CPUCount))
+	add("memory (MiB)", fieldValue(row.MemoryMb), fmt.Sprint(obs.summary.MemoryMB))
+	if obs.summary.DiskGB != nil {
+		add("disk (GiB)", fieldValue(row.DiskGb), fieldValue(obs.summary.DiskGB))
 	}
+	add("notes", fieldValue(row.Notes), obs.summary.Notes)
+	add("status", fieldValue(row.ObservationStatus), "present")
+	return fields
+}
 
-	dbPools := make(map[string]string, len(placements))
-	for _, placement := range placements {
-		dbPools[syncVMKey(placement.Node, placement.VMID)] = placement.DesiredPool
-	}
-
-	proxmoxByKey := make(map[string]proxmox.VM, len(vms))
-	for _, vm := range vms {
-		key := syncVMKey(vm.Node, vm.VMID)
-		proxmoxByKey[key] = vm
-	}
-
-	dbByKey := make(map[string]dbVMRecord, len(dbRows))
-	for _, row := range dbRows {
-		if row.Kind == database.InventoryItemKindFolder || row.Node == nil || row.Vmid == nil {
+func computeSyncDiff(vms []guestObservation, rows []database.GetAllInventoryItemsRow,
+	blockersFn func(uuid.UUID) ([]string, error)) (SyncDiff, error) {
+	dbByVMID := make(map[int]database.GetAllInventoryItemsRow)
+	for _, row := range rows {
+		if row.Vmid == nil || row.Node == nil {
 			continue
 		}
-		key := syncVMKey(*row.Node, int(*row.Vmid))
-		isTemplate := row.IsTemplate != nil && *row.IsTemplate
-		guestType := "qemu"
-		if row.GuestType != nil {
-			guestType = *row.GuestType
+		id := int(*row.Vmid)
+		if _, ok := dbByVMID[id]; ok {
+			return SyncDiff{}, fmt.Errorf("VMID %d has multiple inventory mappings; manual review required", id)
 		}
-		dbByKey[key] = dbVMRecord{
-			itemID:     row.ID,
-			parentID:   row.ParentID,
-			name:       row.Name,
-			isTemplate: isTemplate,
-			guestType:  guestType,
-			pool:       dbPools[key],
+		dbByVMID[id] = row
+	}
+	diff := SyncDiff{ProxmoxVMCount: len(vms)}
+	if len(vms) == 0 && len(dbByVMID) > 0 {
+		diff.Warning = "Proxmox returned zero VMs. This may indicate a connectivity problem. Removals are suppressed until Proxmox reports live inventory."
+		return diff, nil
+	}
+	seen := make(map[int]bool, len(vms))
+	for _, obs := range vms {
+		if seen[obs.VMID] {
+			return SyncDiff{}, fmt.Errorf("VMID %d was listed more than once; retry when placement stabilizes", obs.VMID)
 		}
-	}
-
-	// Safety guard: empty Proxmox response while DB has VMs → do not emit removes.
-	if len(vms) == 0 && len(dbByKey) > 0 {
-		return SyncDiff{
-			ProxmoxVMCount: 0,
-			Warning: "Proxmox returned zero VMs. This may indicate a connectivity problem. " +
-				"Removals are suppressed until Proxmox reports live inventory.",
-		}, nil
-	}
-
-	diff := SyncDiff{
-		ProxmoxVMCount: len(vms),
-	}
-
-	for key, vm := range proxmoxByKey {
-		if _, exists := dbByKey[key]; !exists {
-			diff.Adds = append(diff.Adds, SyncChange{
-				ID:         key,
-				Kind:       SyncChangeAdd,
-				Node:       vm.Node,
-				VMID:       vm.VMID,
-				Name:       vm.Name,
-				IsTemplate: vm.IsTemplate(),
-				GuestType:  vm.Type,
-				Actionable: true,
-				Pool:       vm.Pool,
-			})
-		}
-	}
-
-	for key, rec := range dbByKey {
-		if _, exists := proxmoxByKey[key]; !exists {
-			node, vmid := splitVMKey(key)
-			blockers, err := blockersFn(rec.itemID)
-			if err != nil {
-				return SyncDiff{}, fmt.Errorf("checking blockers for %s: %w", key, err)
+		seen[obs.VMID] = true
+		row, exists := dbByVMID[obs.VMID]
+		change := SyncChange{ID: syncVMKey(obs.Node, obs.VMID), Node: obs.Node, VMID: obs.VMID, GuestType: obs.Type, Name: obs.Name,
+			IsTemplate: obs.IsTemplate(), Pool: obs.Pool, observation: obs, Actionable: true, Kind: SyncChangeAdd}
+		if exists {
+			change.Kind = SyncChangeUpdate
+			change.ItemID = row.ID
+			change.ParentID = row.ParentID
+			change.previousNode = *row.Node
+			change.StoredStatus = fieldValue(row.ObservationStatus)
+			if row.LastSeenAt.Valid {
+				change.LastSeenAt = &row.LastSeenAt.Time
 			}
-			diff.Removes = append(diff.Removes, SyncChange{
-				ID:         key,
-				Kind:       SyncChangeRemove,
-				Node:       node,
-				VMID:       vmid,
-				Name:       rec.name,
-				IsTemplate: rec.isTemplate,
-				GuestType:  rec.guestType,
-				Actionable: len(blockers) == 0,
-				Blockers:   blockers,
-				ItemID:     rec.itemID,
-				ParentID:   rec.parentID,
-			})
+		}
+		switch {
+		case obs.err != nil:
+			change.Actionable = false
+			change.Blockers = []string{obs.err.Error()}
+			if errors.Is(obs.err, proxmox.ErrVMIdentityInvalid) || errors.Is(obs.err, proxmox.ErrVMIdentityNotConfigured) {
+				change.observationStatus = "conflict"
+			} else {
+				diff.incomplete = true
+				diff.Warning = "Some guest configurations could not be read. Missing guests will be preserved."
+			}
+		case !exists:
+			change.Name = obs.summary.Name
+			change.IsTemplate = obs.summary.IsTemplate
+		case row.UpstreamUuid == nil || !obs.matchesGuest(*row.UpstreamUuid, fieldValue(row.GuestType), *row.Node, fieldValue(row.ObservationStatus)):
+			change.Actionable = false
+			change.Blockers = []string{"Guest identity changed or cannot be verified. Review the inventory binding."}
+			change.observationStatus = "conflict"
+		default:
+			change.Name = obs.summary.Name
+			change.IsTemplate = obs.summary.IsTemplate
+			change.Fields = configChanges(obs, row)
+			if len(change.Fields) == 0 {
+				diff.unchanged = append(diff.unchanged, row.ID)
+				continue
+			}
+		}
+		if change.Kind == SyncChangeAdd {
+			diff.Adds = append(diff.Adds, change)
+		} else {
+			diff.Updates = append(diff.Updates, change)
 		}
 	}
-
-	for key, vm := range proxmoxByKey {
-		rec, exists := dbByKey[key]
-		if !exists {
+	for vmid, row := range dbByVMID {
+		if seen[vmid] {
 			continue
 		}
-
-		var fields []SyncFieldChange
-		if vm.Name != rec.name {
-			fields = append(fields, SyncFieldChange{
-				Field: "name",
-				From:  rec.name,
-				To:    vm.Name,
-			})
+		blockers, err := blockersFn(row.ID)
+		if err != nil {
+			return SyncDiff{}, err
 		}
-		if vm.IsTemplate() != rec.isTemplate {
-			from := boolStr(rec.isTemplate)
-			to := boolStr(vm.IsTemplate())
-			fields = append(fields, SyncFieldChange{
-				Field: "template",
-				From:  from,
-				To:    to,
-			})
+		if diff.incomplete {
+			blockers = append(blockers, "Guest configuration scan was incomplete")
 		}
-		if vm.Pool != rec.pool {
-			fields = append(fields, SyncFieldChange{
-				Field: "pool",
-				From:  rec.pool,
-				To:    vm.Pool,
-			})
+		change := SyncChange{ID: syncVMKey(*row.Node, vmid), Kind: SyncChangeRemove, Node: *row.Node, VMID: vmid, GuestType: fieldValue(row.GuestType),
+			Name: row.Name, IsTemplate: row.IsTemplate != nil && *row.IsTemplate, ItemID: row.ID, ParentID: row.ParentID,
+			Blockers: blockers, Actionable: len(blockers) == 0, previousNode: *row.Node, StoredStatus: fieldValue(row.ObservationStatus)}
+		if row.LastSeenAt.Valid {
+			change.LastSeenAt = &row.LastSeenAt.Time
 		}
-		if len(fields) > 0 {
-			diff.Updates = append(diff.Updates, SyncChange{
-				ID:         key,
-				Kind:       SyncChangeUpdate,
-				Node:       vm.Node,
-				VMID:       vm.VMID,
-				Name:       vm.Name,
-				IsTemplate: vm.IsTemplate(),
-				GuestType:  vm.Type,
-				Actionable: true,
-				Fields:     fields,
-				ItemID:     rec.itemID,
-				ParentID:   rec.parentID,
-				Pool:       vm.Pool,
-			})
-		}
+		diff.Removes = append(diff.Removes, change)
 	}
-
 	return diff, nil
+}
+
+func observationBlockers(ctx context.Context, q *database.Queries, id uuid.UUID) ([]string, error) {
+	dependencies, err := q.ListInventoryDeletionBlockersInSubtree(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	blockers, err := q.ListGuestObservationReferences(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	for _, d := range dependencies {
+		blockers = append(blockers, d.BlockerType+": "+d.BlockerName)
+	}
+	return blockers, nil
 }
 
 // sortSyncChanges orders a diff bucket deterministically by its stable "node/vmid" ID.
@@ -226,6 +225,7 @@ func sortSyncChanges(changes []SyncChange) {
 
 // Plan fetches live Proxmox and DB state, then computes the drift diff. It performs no writes.
 func (s *InventoryImporter) Plan(ctx context.Context) (SyncDiff, error) {
+	at := time.Now()
 	vms, err := s.client.GetVMs(ctx)
 	if err != nil {
 		return SyncDiff{}, fmt.Errorf("fetching Proxmox VMs: %w", err)
@@ -237,17 +237,29 @@ func (s *InventoryImporter) Plan(ctx context.Context) (SyncDiff, error) {
 		return SyncDiff{}, fmt.Errorf("loading inventory items: %w", err)
 	}
 
-	diff, err := computeSyncDiff(vms, rows, func(id uuid.UUID) ([]string, error) {
-		blockers, err := q.ListInventoryDeletionBlockersInSubtree(ctx, id)
-		if err != nil {
-			return nil, err
-		}
-		result := make([]string, 0, len(blockers))
-		for _, b := range blockers {
-			result = append(result, b.BlockerType+": "+b.BlockerName)
-		}
-		return result, nil
+	reserved, err := q.ListProvisioningGuestIDs(ctx)
+	if err != nil {
+		return SyncDiff{}, err
+	}
+	pending := make(map[int]bool, len(reserved))
+	for _, id := range reserved {
+		pending[int(id)] = true
+	}
+	count := len(vms)
+	vms = slices.DeleteFunc(vms, func(vm proxmox.VM) bool { return pending[vm.VMID] })
+	rows = slices.DeleteFunc(rows, func(row database.GetAllInventoryItemsRow) bool { return row.Vmid != nil && pending[int(*row.Vmid)] })
+	observations := make([]guestObservation, len(vms))
+	actionbatch.RunBoundedActions(ctx, 4, vms, func(ctx context.Context, i int, vm proxmox.VM) error {
+		observations[i] = s.readGuest(ctx, vm)
+		return nil
 	})
+	if err := ctx.Err(); err != nil {
+		return SyncDiff{}, err
+	}
+	diff, err := computeSyncDiff(observations, rows, func(id uuid.UUID) ([]string, error) { return observationBlockers(ctx, q, id) })
+	diff.observedAt = at
+	diff.ProxmoxVMCount = count
+
 	if err != nil {
 		return SyncDiff{}, err
 	}
@@ -272,22 +284,4 @@ func nonNilSyncChanges(changes []SyncChange) []SyncChange {
 
 func syncVMKey(node string, vmid int) string {
 	return fmt.Sprintf("%s/%d", node, vmid)
-}
-
-func splitVMKey(key string) (string, int) {
-	for i := len(key) - 1; i >= 0; i-- {
-		if key[i] == '/' {
-			var vmid int
-			fmt.Sscanf(key[i+1:], "%d", &vmid) //nolint:errcheck
-			return key[:i], vmid
-		}
-	}
-	return key, 0
-}
-
-func boolStr(b bool) string {
-	if b {
-		return "true"
-	}
-	return "false"
 }

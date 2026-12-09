@@ -31,11 +31,12 @@ type User struct {
 }
 
 type Group struct {
-	DN        string
-	SID       string
-	Name      string
-	MemberDNs []string
-	CreatedAt time.Time
+	DN          string
+	SID         string
+	Name        string
+	Description string
+	MemberDNs   []string
+	CreatedAt   time.Time
 }
 
 type Client struct {
@@ -142,11 +143,6 @@ func parseADWhenCreated(value string) (time.Time, error) {
 	return createdAt.UTC(), nil
 }
 
-func parseUserAccountControl(value string) bool {
-	uac, err := strconv.Atoi(value)
-	return err != nil || (uac&2) == 0
-}
-
 func userFromEntry(entry *ldap.Entry) (User, error) {
 	sid := decodeSID(entry.GetRawAttributeValue("objectSid"))
 	if sid == "" {
@@ -158,6 +154,13 @@ func userFromEntry(entry *ldap.Entry) (User, error) {
 		return User{}, err
 	}
 
+	flags, err := strconv.Atoi(entry.GetAttributeValue("userAccountControl"))
+	if err != nil {
+		return User{}, fmt.Errorf("invalid userAccountControl: %w", err)
+	}
+	if entry.GetAttributeValue("distinguishedName") == "" || entry.GetAttributeValue("sAMAccountName") == "" {
+		return User{}, fmt.Errorf("missing AD user name")
+	}
 	return User{
 		DN:          entry.GetAttributeValue("distinguishedName"),
 		SID:         sid,
@@ -165,7 +168,7 @@ func userFromEntry(entry *ldap.Entry) (User, error) {
 		FullName:    entry.GetAttributeValue("displayName"),
 		Description: entry.GetAttributeValue("description"),
 		CreatedAt:   createdAt,
-		Enabled:     parseUserAccountControl(entry.GetAttributeValue("userAccountControl")),
+		Enabled:     flags&2 == 0,
 	}, nil
 }
 
@@ -185,12 +188,21 @@ func groupFromEntry(entry *ldap.Entry) (Group, error) {
 		return Group{}, err
 	}
 
+	if entry.GetAttributeValue("distinguishedName") == "" || name == "" {
+		return Group{}, fmt.Errorf("missing AD group name")
+	}
+	for _, a := range entry.Attributes {
+		if strings.HasPrefix(strings.ToLower(a.Name), "member;range=") {
+			return Group{}, fmt.Errorf("group has a partial membership range")
+		}
+	}
 	return Group{
-		DN:        entry.GetAttributeValue("distinguishedName"),
-		SID:       sid,
-		Name:      name,
-		MemberDNs: entry.GetAttributeValues("member"),
-		CreatedAt: createdAt,
+		Description: entry.GetAttributeValue("description"),
+		DN:          entry.GetAttributeValue("distinguishedName"),
+		SID:         sid,
+		Name:        name,
+		MemberDNs:   entry.GetAttributeValues("member"),
+		CreatedAt:   createdAt,
 	}, nil
 }
 

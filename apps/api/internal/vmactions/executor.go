@@ -3,6 +3,7 @@ package vmactions
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -143,7 +144,7 @@ func (e *Executor) DeleteVM(ctx context.Context, target Target) error {
 		return err
 	}
 	if err := e.inventory.DeleteInventoryVM(ctx, target.ItemID); err != nil {
-		return err
+		return fmt.Errorf("Proxmox deleted VM %d. Inventory reconciliation is pending: %w", target.VMID, err)
 	}
 
 	go e.waitForVMRemoval(target.VMID)

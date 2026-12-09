@@ -17,7 +17,9 @@ export type SyncChange = {
   guest_type: "qemu" | "lxc"
   is_template: boolean
   fields?: Array<SyncFieldChange>
-  removable?: boolean
+  actionable: boolean
+  observation_status?: "present" | "missing" | "conflict"
+  last_seen_at?: string
   blockers?: Array<string>
 }
 
@@ -71,4 +73,24 @@ export async function applyProxmoxSync(
       body: JSON.stringify(selection),
     }
   )
+}
+
+export function buildSyncSelection(selected: Array<SyncChange>): SyncSelection {
+  const selection: SyncSelection = {
+    add_ids: [],
+    remove_ids: [],
+    update_ids: [],
+  }
+
+  for (const row of selected) {
+    if (row.kind === "add") {
+      selection.add_ids.push(row.id)
+    } else if (row.kind === "remove") {
+      selection.remove_ids.push(row.id)
+    } else {
+      selection.update_ids.push(row.id)
+    }
+  }
+
+  return selection
 }

@@ -57,7 +57,7 @@ func (s *Service) Authenticate(
 
 func (s *Service) getProviderID(ctx context.Context) (uuid.UUID, error) {
 	q := database.New(s.db)
-	id, err := q.GetPrincipalProvider(ctx)
+	id, err := q.GetPrincipalProviderByType(ctx, database.PrincipalProviderTypeActiveDirectory)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return uuid.Nil, errors.New("no principal provider configured")
@@ -117,16 +117,11 @@ func (s *Service) upsertCreatedPrincipal(
 		PrincipalType: principalType,
 		ExternalID:    externalID,
 		Name:          &name,
+		Description:   description,
+		Enabled:       true,
 		CreatedAt:     principalCreatedAtParam(createdAt),
 	})
 	if err != nil {
-		return uuid.Nil, err
-	}
-
-	if err := q.UpdatePrincipalDescription(ctx, database.UpdatePrincipalDescriptionParams{
-		Description: &description,
-		ID:          principalID,
-	}); err != nil {
 		return uuid.Nil, err
 	}
 

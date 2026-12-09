@@ -9,6 +9,7 @@ import (
 	"context"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const getInventoryItemWithPermissions = `-- name: GetInventoryItemWithPermissions :one
@@ -35,7 +36,7 @@ SELECT
     pv.notes,
     pv.cpu_count,
     pv.memory_mb,
-    pv.disk_gb,
+    pv.disk_gb, pv.observation_status, pv.last_seen_at, pv.observed_pool_id,
     perms.allowed_mask,
     perms.denied_mask
 FROM inventory_items ii
@@ -56,25 +57,28 @@ type GetInventoryItemWithPermissionsParams struct {
 }
 
 type GetInventoryItemWithPermissionsRow struct {
-	ID                 uuid.UUID         `json:"id"`
-	ParentID           *uuid.UUID        `json:"parent_id"`
-	Kind               InventoryItemKind `json:"kind"`
-	Name               string            `json:"name"`
-	Description        *string           `json:"description"`
-	InheritPermissions bool              `json:"inherit_permissions"`
-	DirectVmLimit      *int32            `json:"direct_vm_limit"`
-	EffectiveVmLimit   int32             `json:"effective_vm_limit"`
-	VmCount            int32             `json:"vm_count"`
-	Node               *string           `json:"node"`
-	Vmid               *int32            `json:"vmid"`
-	GuestType          *string           `json:"guest_type"`
-	IsTemplate         *bool             `json:"is_template"`
-	Notes              *string           `json:"notes"`
-	CpuCount           *int32            `json:"cpu_count"`
-	MemoryMb           *int32            `json:"memory_mb"`
-	DiskGb             *float64          `json:"disk_gb"`
-	AllowedMask        int64             `json:"allowed_mask"`
-	DeniedMask         int64             `json:"denied_mask"`
+	ID                 uuid.UUID          `json:"id"`
+	ParentID           *uuid.UUID         `json:"parent_id"`
+	Kind               InventoryItemKind  `json:"kind"`
+	Name               string             `json:"name"`
+	Description        *string            `json:"description"`
+	InheritPermissions bool               `json:"inherit_permissions"`
+	DirectVmLimit      *int32             `json:"direct_vm_limit"`
+	EffectiveVmLimit   int32              `json:"effective_vm_limit"`
+	VmCount            int32              `json:"vm_count"`
+	Node               *string            `json:"node"`
+	Vmid               *int32             `json:"vmid"`
+	GuestType          *string            `json:"guest_type"`
+	IsTemplate         *bool              `json:"is_template"`
+	Notes              *string            `json:"notes"`
+	CpuCount           *int32             `json:"cpu_count"`
+	MemoryMb           *int32             `json:"memory_mb"`
+	DiskGb             *float64           `json:"disk_gb"`
+	ObservationStatus  *string            `json:"observation_status"`
+	LastSeenAt         pgtype.Timestamptz `json:"last_seen_at"`
+	ObservedPoolID     *string            `json:"observed_pool_id"`
+	AllowedMask        int64              `json:"allowed_mask"`
+	DeniedMask         int64              `json:"denied_mask"`
 }
 
 func (q *Queries) GetInventoryItemWithPermissions(ctx context.Context, arg GetInventoryItemWithPermissionsParams) (GetInventoryItemWithPermissionsRow, error) {
@@ -98,6 +102,9 @@ func (q *Queries) GetInventoryItemWithPermissions(ctx context.Context, arg GetIn
 		&i.CpuCount,
 		&i.MemoryMb,
 		&i.DiskGb,
+		&i.ObservationStatus,
+		&i.LastSeenAt,
+		&i.ObservedPoolID,
 		&i.AllowedMask,
 		&i.DeniedMask,
 	)
@@ -132,7 +139,7 @@ SELECT
     pv.notes,
     pv.cpu_count,
     pv.memory_mb,
-    pv.disk_gb,
+    pv.disk_gb, pv.observation_status, pv.last_seen_at, pv.observed_pool_id,
     perms.allowed_mask,
     perms.denied_mask
 FROM inventory_items ii
@@ -157,25 +164,28 @@ type GetInventoryItemsWithPermissionsParams struct {
 }
 
 type GetInventoryItemsWithPermissionsRow struct {
-	ID                 uuid.UUID         `json:"id"`
-	ParentID           *uuid.UUID        `json:"parent_id"`
-	Kind               InventoryItemKind `json:"kind"`
-	Name               string            `json:"name"`
-	Description        *string           `json:"description"`
-	InheritPermissions bool              `json:"inherit_permissions"`
-	DirectVmLimit      *int32            `json:"direct_vm_limit"`
-	EffectiveVmLimit   int32             `json:"effective_vm_limit"`
-	VmCount            int32             `json:"vm_count"`
-	Node               *string           `json:"node"`
-	Vmid               *int32            `json:"vmid"`
-	GuestType          *string           `json:"guest_type"`
-	IsTemplate         *bool             `json:"is_template"`
-	Notes              *string           `json:"notes"`
-	CpuCount           *int32            `json:"cpu_count"`
-	MemoryMb           *int32            `json:"memory_mb"`
-	DiskGb             *float64          `json:"disk_gb"`
-	AllowedMask        int64             `json:"allowed_mask"`
-	DeniedMask         int64             `json:"denied_mask"`
+	ID                 uuid.UUID          `json:"id"`
+	ParentID           *uuid.UUID         `json:"parent_id"`
+	Kind               InventoryItemKind  `json:"kind"`
+	Name               string             `json:"name"`
+	Description        *string            `json:"description"`
+	InheritPermissions bool               `json:"inherit_permissions"`
+	DirectVmLimit      *int32             `json:"direct_vm_limit"`
+	EffectiveVmLimit   int32              `json:"effective_vm_limit"`
+	VmCount            int32              `json:"vm_count"`
+	Node               *string            `json:"node"`
+	Vmid               *int32             `json:"vmid"`
+	GuestType          *string            `json:"guest_type"`
+	IsTemplate         *bool              `json:"is_template"`
+	Notes              *string            `json:"notes"`
+	CpuCount           *int32             `json:"cpu_count"`
+	MemoryMb           *int32             `json:"memory_mb"`
+	DiskGb             *float64           `json:"disk_gb"`
+	ObservationStatus  *string            `json:"observation_status"`
+	LastSeenAt         pgtype.Timestamptz `json:"last_seen_at"`
+	ObservedPoolID     *string            `json:"observed_pool_id"`
+	AllowedMask        int64              `json:"allowed_mask"`
+	DeniedMask         int64              `json:"denied_mask"`
 }
 
 func (q *Queries) GetInventoryItemsWithPermissions(ctx context.Context, arg GetInventoryItemsWithPermissionsParams) ([]GetInventoryItemsWithPermissionsRow, error) {
@@ -205,6 +215,9 @@ func (q *Queries) GetInventoryItemsWithPermissions(ctx context.Context, arg GetI
 			&i.CpuCount,
 			&i.MemoryMb,
 			&i.DiskGb,
+			&i.ObservationStatus,
+			&i.LastSeenAt,
+			&i.ObservedPoolID,
 			&i.AllowedMask,
 			&i.DeniedMask,
 		); err != nil {
@@ -246,7 +259,7 @@ SELECT
     pv.notes,
     pv.cpu_count,
     pv.memory_mb,
-    pv.disk_gb,
+    pv.disk_gb, pv.observation_status, pv.last_seen_at, pv.observed_pool_id,
     perms.allowed_mask,
     perms.denied_mask
 FROM inventory_items ii
@@ -270,25 +283,28 @@ ORDER BY
 `
 
 type GetVisibleInventoryItemsForPrincipalRow struct {
-	ID                 uuid.UUID         `json:"id"`
-	ParentID           *uuid.UUID        `json:"parent_id"`
-	Kind               InventoryItemKind `json:"kind"`
-	Name               string            `json:"name"`
-	Description        *string           `json:"description"`
-	InheritPermissions bool              `json:"inherit_permissions"`
-	DirectVmLimit      *int32            `json:"direct_vm_limit"`
-	EffectiveVmLimit   int32             `json:"effective_vm_limit"`
-	VmCount            int32             `json:"vm_count"`
-	Node               *string           `json:"node"`
-	Vmid               *int32            `json:"vmid"`
-	GuestType          *string           `json:"guest_type"`
-	IsTemplate         *bool             `json:"is_template"`
-	Notes              *string           `json:"notes"`
-	CpuCount           *int32            `json:"cpu_count"`
-	MemoryMb           *int32            `json:"memory_mb"`
-	DiskGb             *float64          `json:"disk_gb"`
-	AllowedMask        int64             `json:"allowed_mask"`
-	DeniedMask         int64             `json:"denied_mask"`
+	ID                 uuid.UUID          `json:"id"`
+	ParentID           *uuid.UUID         `json:"parent_id"`
+	Kind               InventoryItemKind  `json:"kind"`
+	Name               string             `json:"name"`
+	Description        *string            `json:"description"`
+	InheritPermissions bool               `json:"inherit_permissions"`
+	DirectVmLimit      *int32             `json:"direct_vm_limit"`
+	EffectiveVmLimit   int32              `json:"effective_vm_limit"`
+	VmCount            int32              `json:"vm_count"`
+	Node               *string            `json:"node"`
+	Vmid               *int32             `json:"vmid"`
+	GuestType          *string            `json:"guest_type"`
+	IsTemplate         *bool              `json:"is_template"`
+	Notes              *string            `json:"notes"`
+	CpuCount           *int32             `json:"cpu_count"`
+	MemoryMb           *int32             `json:"memory_mb"`
+	DiskGb             *float64           `json:"disk_gb"`
+	ObservationStatus  *string            `json:"observation_status"`
+	LastSeenAt         pgtype.Timestamptz `json:"last_seen_at"`
+	ObservedPoolID     *string            `json:"observed_pool_id"`
+	AllowedMask        int64              `json:"allowed_mask"`
+	DeniedMask         int64              `json:"denied_mask"`
 }
 
 func (q *Queries) GetVisibleInventoryItemsForPrincipal(ctx context.Context, principalID uuid.UUID) ([]GetVisibleInventoryItemsForPrincipalRow, error) {
@@ -318,6 +334,9 @@ func (q *Queries) GetVisibleInventoryItemsForPrincipal(ctx context.Context, prin
 			&i.CpuCount,
 			&i.MemoryMb,
 			&i.DiskGb,
+			&i.ObservationStatus,
+			&i.LastSeenAt,
+			&i.ObservedPoolID,
 			&i.AllowedMask,
 			&i.DeniedMask,
 		); err != nil {
@@ -360,7 +379,7 @@ visible_items AS (
         pv.notes,
         pv.cpu_count,
         pv.memory_mb,
-        pv.disk_gb,
+        pv.disk_gb, pv.observation_status, pv.last_seen_at, pv.observed_pool_id,
         perms.allowed_mask,
         perms.denied_mask,
         1 AS priority
@@ -409,7 +428,7 @@ ancestor_rows AS (
         NULL::TEXT AS notes,
         NULL::INTEGER AS cpu_count,
         NULL::INTEGER AS memory_mb,
-        NULL::NUMERIC AS disk_gb,
+        NULL::NUMERIC AS disk_gb, NULL::TEXT AS observation_status, NULL::TIMESTAMPTZ AS last_seen_at, NULL::TEXT AS observed_pool_id,
         0::BIGINT AS allowed_mask,
         0::BIGINT AS denied_mask,
         2 AS priority
@@ -418,39 +437,42 @@ ancestor_rows AS (
       AND ii.kind = 'folder'
 ),
 combined AS (
-    SELECT id, parent_id, kind, name, description, inherit_permissions, direct_vm_limit, effective_vm_limit, vm_count, node, vmid, guest_type, is_template, notes, cpu_count, memory_mb, disk_gb, allowed_mask, denied_mask, priority FROM visible_items
+    SELECT id, parent_id, kind, name, description, inherit_permissions, direct_vm_limit, effective_vm_limit, vm_count, node, vmid, guest_type, is_template, notes, cpu_count, memory_mb, disk_gb, observation_status, last_seen_at, observed_pool_id, allowed_mask, denied_mask, priority FROM visible_items
     UNION ALL
-    SELECT id, parent_id, kind, name, description, inherit_permissions, direct_vm_limit, effective_vm_limit, vm_count, node, vmid, guest_type, is_template, notes, cpu_count, memory_mb, disk_gb, allowed_mask, denied_mask, priority FROM ancestor_rows
+    SELECT id, parent_id, kind, name, description, inherit_permissions, direct_vm_limit, effective_vm_limit, vm_count, node, vmid, guest_type, is_template, notes, cpu_count, memory_mb, disk_gb, observation_status, last_seen_at, observed_pool_id, allowed_mask, denied_mask, priority FROM ancestor_rows
 )
 SELECT DISTINCT ON (id)
     id, parent_id, kind, name, description, inherit_permissions,
     direct_vm_limit, effective_vm_limit, vm_count,
-    node, vmid, guest_type, is_template, notes, cpu_count, memory_mb, disk_gb,
+    node, vmid, guest_type, is_template, notes, cpu_count, memory_mb, disk_gb, observation_status, last_seen_at, observed_pool_id,
     allowed_mask, denied_mask
 FROM combined
 ORDER BY id, priority
 `
 
 type GetVisibleInventoryTreeForPrincipalRow struct {
-	ID                 uuid.UUID         `json:"id"`
-	ParentID           *uuid.UUID        `json:"parent_id"`
-	Kind               InventoryItemKind `json:"kind"`
-	Name               string            `json:"name"`
-	Description        *string           `json:"description"`
-	InheritPermissions bool              `json:"inherit_permissions"`
-	DirectVmLimit      *int32            `json:"direct_vm_limit"`
-	EffectiveVmLimit   int32             `json:"effective_vm_limit"`
-	VmCount            int32             `json:"vm_count"`
-	Node               *string           `json:"node"`
-	Vmid               *int32            `json:"vmid"`
-	GuestType          *string           `json:"guest_type"`
-	IsTemplate         *bool             `json:"is_template"`
-	Notes              *string           `json:"notes"`
-	CpuCount           *int32            `json:"cpu_count"`
-	MemoryMb           *int32            `json:"memory_mb"`
-	DiskGb             *float64          `json:"disk_gb"`
-	AllowedMask        int64             `json:"allowed_mask"`
-	DeniedMask         int64             `json:"denied_mask"`
+	ID                 uuid.UUID          `json:"id"`
+	ParentID           *uuid.UUID         `json:"parent_id"`
+	Kind               InventoryItemKind  `json:"kind"`
+	Name               string             `json:"name"`
+	Description        *string            `json:"description"`
+	InheritPermissions bool               `json:"inherit_permissions"`
+	DirectVmLimit      *int32             `json:"direct_vm_limit"`
+	EffectiveVmLimit   int32              `json:"effective_vm_limit"`
+	VmCount            int32              `json:"vm_count"`
+	Node               *string            `json:"node"`
+	Vmid               *int32             `json:"vmid"`
+	GuestType          *string            `json:"guest_type"`
+	IsTemplate         *bool              `json:"is_template"`
+	Notes              *string            `json:"notes"`
+	CpuCount           *int32             `json:"cpu_count"`
+	MemoryMb           *int32             `json:"memory_mb"`
+	DiskGb             *float64           `json:"disk_gb"`
+	ObservationStatus  *string            `json:"observation_status"`
+	LastSeenAt         pgtype.Timestamptz `json:"last_seen_at"`
+	ObservedPoolID     *string            `json:"observed_pool_id"`
+	AllowedMask        int64              `json:"allowed_mask"`
+	DeniedMask         int64              `json:"denied_mask"`
 }
 
 func (q *Queries) GetVisibleInventoryTreeForPrincipal(ctx context.Context, principalID uuid.UUID) ([]GetVisibleInventoryTreeForPrincipalRow, error) {
@@ -480,6 +502,9 @@ func (q *Queries) GetVisibleInventoryTreeForPrincipal(ctx context.Context, princ
 			&i.CpuCount,
 			&i.MemoryMb,
 			&i.DiskGb,
+			&i.ObservationStatus,
+			&i.LastSeenAt,
+			&i.ObservedPoolID,
 			&i.AllowedMask,
 			&i.DeniedMask,
 		); err != nil {

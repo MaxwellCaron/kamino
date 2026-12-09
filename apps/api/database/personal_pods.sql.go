@@ -12,6 +12,23 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const getActivePersonalPodOwner = `-- name: GetActivePersonalPodOwner :one
+SELECT name, external_id FROM principals
+WHERE id = $1 AND principal_type = 'user' AND retired_at IS NULL AND status IS TRUE
+`
+
+type GetActivePersonalPodOwnerRow struct {
+	Name       *string `json:"name"`
+	ExternalID string  `json:"external_id"`
+}
+
+func (q *Queries) GetActivePersonalPodOwner(ctx context.Context, id uuid.UUID) (GetActivePersonalPodOwnerRow, error) {
+	row := q.db.QueryRow(ctx, getActivePersonalPodOwner, id)
+	var i GetActivePersonalPodOwnerRow
+	err := row.Scan(&i.Name, &i.ExternalID)
+	return i, err
+}
+
 const getPersonalPodByUser = `-- name: GetPersonalPodByUser :one
 SELECT
     id,

@@ -22,12 +22,9 @@ import {
   hasManagementPermission,
 } from "@/lib/auth/management-permissions"
 import { Navigate, getRouteApi } from "@tanstack/react-router"
-import type {
-  SyncChange,
-  SyncSelection,
-} from "@/lib/proxmox-sync-api"
 import {
   applyProxmoxSync,
+  buildSyncSelection,
   proxmoxSyncPreviewQueryOptions,
 } from "@/lib/proxmox-sync-api"
 import { useMemo, useState } from "react"
@@ -41,39 +38,12 @@ import { ConfirmDialog } from "@/components/dialogs/confirm-dialog"
 import { DataTable } from "@/components/data-table/data-table"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { InlineErrorAlert } from "@/components/feedback/inline-error-alert"
+import type { SyncChange } from "@/lib/proxmox-sync-api"
 import { getSyncDiffColumns } from "@/components/proxmox-sync/sync-diff-columns"
 import { inventoryTreeQueryOptions } from "@/lib/inventory/inventory-api"
 import { showUnitMutationToast } from "@/components/feedback/mutation-progress-toast"
 
 const syncRouteApi = getRouteApi("/_dashboard/admin/proxmox-sync")
-
-function allChanges(
-  adds: Array<SyncChange>,
-  removes: Array<SyncChange>,
-  updates: Array<SyncChange>
-): Array<SyncChange> {
-  return [...adds, ...removes, ...updates]
-}
-
-function buildSyncSelection(selected: Array<SyncChange>): SyncSelection {
-  const selection: SyncSelection = {
-    add_ids: [],
-    remove_ids: [],
-    update_ids: [],
-  }
-
-  for (const row of selected) {
-    if (row.kind === "add") {
-      selection.add_ids.push(row.id)
-    } else if (row.kind === "remove") {
-      selection.remove_ids.push(row.id)
-    } else {
-      selection.update_ids.push(row.id)
-    }
-  }
-
-  return selection
-}
 
 function SyncSummaryBadges({
   addCount,
@@ -166,9 +136,7 @@ function SyncTableContent({
       searchLabel="Search sync changes"
       getRowId={(change) => change.id}
       selectionActions={({ selectedRows, clearSelection }) => {
-        const selectableRows = selectedRows.filter(
-          (row) => !(row.kind === "remove" && row.removable === false)
-        )
+        const selectableRows = selectedRows.filter((row) => row.actionable)
         if (selectableRows.length === 0) return null
 
         return (
@@ -216,24 +184,24 @@ export function ProxmoxSyncPage() {
     changes: Array<SyncChange>,
     onAllSuccess?: () => void
   ) => {
-    const kindRank = { add: 0, update: 1, remove: 2 } as const
-    const ordered = changes.toSorted(
-      (a, b) => kindRank[a.kind] - kindRank[b.kind]
-    )
     showUnitMutationToast({
       title: `Applying ${changes.length} sync change${changes.length === 1 ? "" : "s"}`,
-      concurrency: 1,
-      units: ordered.map((row) => ({
-        items: [{ id: row.id, name: row.name }],
-        run: async () => {
-          const response = await applyProxmoxSync(buildSyncSelection([row]))
-          const result = response.results.find((entry) => entry.id === row.id)
-          if (result?.status === "success") return
-          return {
-            failed: [{ id: row.id, error: result?.error ?? "skipped" }],
-          }
+      units: [
+        {
+          items: changes.map((row) => ({ id: row.id, name: row.name })),
+          run: async () => {
+            const response = await applyProxmoxSync(buildSyncSelection(changes))
+            return {
+              failed: response.results
+                .filter((entry) => entry.status !== "success")
+                .map((entry) => ({
+                  id: entry.id,
+                  error: entry.error ?? "Skipped",
+                })),
+            }
+          },
         },
-      })),
+      ],
       onSettled: async (result) => {
         await Promise.all([
           queryClient.invalidateQueries({
@@ -252,7 +220,7 @@ export function ProxmoxSyncPage() {
 
   const rows = useMemo(() => {
     if (!diff) return []
-    return allChanges(diff.adds, diff.removes, diff.updates)
+    return [...diff.adds, ...diff.removes, ...diff.updates]
   }, [diff])
 
   if (!canAccessAdmin(user.management_permissions)) {
@@ -262,10 +230,8 @@ export function ProxmoxSyncPage() {
   const adds: Array<SyncChange> = diff ? diff.adds : []
   const removes: Array<SyncChange> = diff ? diff.removes : []
   const updates: Array<SyncChange> = diff ? diff.updates : []
-  const blocked = removes.filter((r) => r.removable === false).length
-  const syncableChanges = rows.filter(
-    (r) => !(r.kind === "remove" && r.removable === false)
-  )
+  const blocked = rows.filter((r) => !r.actionable).length
+  const syncableChanges = rows.filter((r) => r.actionable)
   const isEmpty =
     adds.length === 0 && removes.length === 0 && updates.length === 0
 
@@ -310,14 +276,14 @@ export function ProxmoxSyncPage() {
                       icon: ReloadIcon,
                       description:
                         blocked > 0
-                          ? `Apply all ${syncableChanges.length} pending change${syncableChanges.length === 1 ? "" : "s"} to the inventory. ${blocked} blocked removal${blocked === 1 ? "" : "s"} will be skipped.`
+                          ? `Apply all ${syncableChanges.length} pending change${syncableChanges.length === 1 ? "" : "s"} to the inventory. ${blocked} blocked change${blocked === 1 ? "" : "s"} will be checked and retained for review.`
                           : `Apply all ${syncableChanges.length} pending change${syncableChanges.length === 1 ? "" : "s"} to the inventory.`,
                       actionLabel: "Sync All",
                       variant: "default",
-                      onConfirm: () => applyChangesWithToast(syncableChanges),
+                      onConfirm: () => applyChangesWithToast(rows),
                     })
                   }
-                  disabled={!!error || syncableChanges.length === 0}
+                  disabled={!!error || rows.length === 0}
                 >
                   <HugeiconsIcon icon={ReloadIcon} data-icon="inline-start" />
                   Sync All
@@ -329,7 +295,7 @@ export function ProxmoxSyncPage() {
                 applyChanges={applyChangesWithToast}
                 columns={columns}
                 error={error}
-                isEmpty={isEmpty}
+                isEmpty={isEmpty && !diff?.warning}
                 isLoading={isLoading}
                 onOpenConfirm={setConfirm}
                 proxmoxVmCount={diff?.proxmox_vm_count ?? 0}

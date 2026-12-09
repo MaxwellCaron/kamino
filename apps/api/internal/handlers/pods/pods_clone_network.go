@@ -232,6 +232,7 @@ func (h *PodsHandler) configurePodRouterCloudInit(
 			Err:         errors.New("vm actions are unavailable"),
 		}
 	}
+	ctx = h.withPodVMTask(ctx, int32(router.clone.VMID), "Start router")
 	if err := h.Actions.PowerAction(ctx, vmactions.Target{
 		ItemID:    router.clone.InventoryItemID,
 		Node:      router.clone.TargetNode,
@@ -336,6 +337,9 @@ func (h *PodsHandler) recordReclonedPodVMs(
 		}
 	}
 
+	if err := q.EndPodOperation(ctx, podOperationID(ctx)); err != nil {
+		return checkpointError(err)
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return &httpx.RequestError{
 			Status:      http.StatusInternalServerError,

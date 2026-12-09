@@ -1,6 +1,8 @@
 package inventoryview
 
 import (
+	"time"
+
 	"github.com/MaxwellCaron/kamino/internal/handlers/httpx"
 	"github.com/google/uuid"
 )
@@ -19,15 +21,18 @@ type TreeNode struct {
 }
 
 type VMDetail struct {
-	Node       string               `json:"node"`
-	VMID       int32                `json:"vmid"`
-	GuestType  string               `json:"guest_type"`
-	IsTemplate bool                 `json:"is_template"`
-	Notes      *string              `json:"notes,omitempty"`
-	CPUCount   *int32               `json:"cpu_count,omitempty"`
-	MemoryMB   *int32               `json:"memory_mb,omitempty"`
-	DiskGB     *float64             `json:"disk_gb,omitempty"`
-	Addresses  []InventoryVMAddress `json:"addresses,omitempty"`
+	ObservationStatus *string              `json:"observation_status,omitempty"`
+	LastSeenAt        *time.Time           `json:"last_seen_at,omitempty"`
+	ObservedPoolID    *string              `json:"observed_pool_id,omitempty"`
+	Node              string               `json:"node"`
+	VMID              int32                `json:"vmid"`
+	GuestType         string               `json:"guest_type"`
+	IsTemplate        bool                 `json:"is_template"`
+	Notes             *string              `json:"notes,omitempty"`
+	CPUCount          *int32               `json:"cpu_count,omitempty"`
+	MemoryMB          *int32               `json:"memory_mb,omitempty"`
+	DiskGB            *float64             `json:"disk_gb,omitempty"`
+	Addresses         []InventoryVMAddress `json:"addresses,omitempty"`
 }
 
 type InventoryItem struct {

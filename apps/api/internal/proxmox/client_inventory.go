@@ -2,8 +2,10 @@ package proxmox
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 
@@ -19,11 +21,27 @@ func (c *Client) GetPools(ctx context.Context) ([]Pool, error) {
 }
 
 func (c *Client) GetVMs(ctx context.Context) ([]VM, error) {
+	vms, err := c.listClusterVMs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return c.filterVMs(vms), nil
+}
+
+// A guest moved outside Kamino's configured nodes must still protect its original binding.
+func (c *Client) ClusterHasVMID(ctx context.Context, vmid int) (bool, error) {
+	// Cluster resource lists are permission-filtered. The allocator checks the VMID
+	// against the cluster-wide namespace even when a guest is outside our scope.
+	available, err := c.IsVMIDAvailable(ctx, vmid)
+	return !available, err
+}
+
+func (c *Client) listClusterVMs(ctx context.Context) ([]VM, error) {
 	var resp apiResponse[[]VM]
 	if err := c.get(ctx, "/api2/json/cluster/resources?type=vm", &resp); err != nil {
 		return nil, fmt.Errorf("fetching VMs: %w", err)
 	}
-	return c.filterVMs(resp.Data), nil
+	return resp.Data, nil
 }
 
 func (c *Client) GetVMRuntimeStatus(ctx context.Context, gt GuestType, node string, vmid int) (string, error) {
@@ -99,6 +117,37 @@ func (c *Client) GetVMConfig(ctx context.Context, gt GuestType, node string, vmi
 	return resp.Data, nil
 }
 
+// IsMissingGuestConfig recognizes PVE's missing config file response only for the requested guest.
+func IsMissingGuestConfig(err error, gt GuestType, node string, vmid int) bool {
+	var status *apiStatusError
+	if !errors.As(err, &status) || status.cause != nil {
+		return false
+	}
+	if status.statusCode == http.StatusNotFound {
+		return true
+	}
+	if status.statusCode != http.StatusInternalServerError {
+		return false
+	}
+	dir := "qemu-server"
+	switch gt {
+	case GuestQEMU:
+	case GuestLXC:
+		dir = "lxc"
+	default:
+		return false
+	}
+	expected := fmt.Sprintf("Configuration file 'nodes/%s/%s/%d.conf' does not exist", node, dir, vmid)
+	detail := strings.TrimSpace(status.responseBody)
+	var envelope struct {
+		Message string `json:"message"`
+	}
+	if json.Unmarshal([]byte(detail), &envelope) == nil {
+		detail = strings.TrimSpace(envelope.Message)
+	}
+	return detail == expected
+}
+
 func (c *Client) GetVMIdentity(ctx context.Context, gt GuestType, node string, vmid int) (*VMIdentity, error) {
 	data, err := c.GetVMConfig(ctx, gt, node, vmid)
 	if err != nil {
@@ -140,15 +189,15 @@ func (c *Client) GetVMConfigSummary(ctx context.Context, gt GuestType, node stri
 
 // EnsureVMUpstreamUUID returns the guest UUID, assigning SMBIOS UUID for qemu when missing.
 func (c *Client) EnsureVMUpstreamUUID(ctx context.Context, gt GuestType, node string, vmid int) (uuid.UUID, error) {
-	if gt == GuestLXC {
-		return lxcUpstreamUUID(vmid), nil
-	}
-
 	data, err := c.GetVMConfig(ctx, gt, node, vmid)
 	if err != nil {
 		return uuid.Nil, err
 	}
 
+	if gt == GuestLXC {
+		id, _, err := containerIdentity(getStringValue(data["meta"]), vmid)
+		return id, err
+	}
 	current, err := parseVMUpstreamUUID(getStringValue(data["smbios1"]))
 	if err == nil {
 		return current, nil

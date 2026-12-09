@@ -2,6 +2,7 @@ package sdn
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -33,8 +34,10 @@ type bulkCreateVNetFailure struct {
 }
 
 type bulkCreateVNetsResponse struct {
-	Created []string                `json:"created"`
-	Failed  []bulkCreateVNetFailure `json:"failed"`
+	ApplyStatus string                  `json:"apply_status"`
+	Error       string                  `json:"error,omitempty"`
+	Created     []string                `json:"created"`
+	Failed      []bulkCreateVNetFailure `json:"failed"`
 }
 
 const maxBulkCreateVNets = 50
@@ -118,12 +121,7 @@ func executeBulkCreateVNets(
 		response.Created = append(response.Created, item.id)
 	}
 
-	if apply && len(response.Created) > 0 {
-		if err := px.ApplySDN(ctx); err != nil {
-			log.Printf("SDN apply after bulk create VNet failed: %v", err)
-		}
-	}
-
+	response.ApplyStatus, response.Error = applyStagedSDN(ctx, px, apply, len(response.Created))
 	return response
 }
 
@@ -154,19 +152,13 @@ func (h *SDNHandler) CreateVNet(c *gin.Context) {
 		return
 	}
 
-	if shouldApplySDN(c) {
-		if err := h.PX.ApplySDN(ctx); err != nil {
-			log.Printf("SDN apply after create VNet failed: %v", err)
-		}
-	}
-
 	h.Audit.RecordSuccess(ctx, audit.EventParams{
 		ActorPrincipalID: &principalID,
 		ActionKind:       "sdn.vnet.create",
 		TargetKind:       "sdn_vnet",
 		Metadata:         map[string]any{"vnet": vnetID, "zone": params["zone"]},
 	})
-	c.JSON(http.StatusOK, gin.H{"ok": true})
+	h.finishSingleChange(c)
 }
 
 // CreateVNets creates multiple SDN virtual networks and applies the config once.
@@ -235,5 +227,34 @@ func (h *SDNHandler) CreateVNets(c *gin.Context) {
 		}, failure.Error)
 	}
 
-	c.JSON(http.StatusOK, response)
+	c.JSON(sdnResponseCode(response.Error), response)
+}
+
+func applyStagedSDN(ctx context.Context, px interface{ ApplySDN(context.Context) error }, apply bool, staged int) (string, string) {
+	if staged == 0 {
+		return "unchanged", ""
+	}
+	if !apply {
+		return "staged", ""
+	}
+	if err := px.ApplySDN(ctx); err != nil {
+		log.Printf("SDN configuration saved but apply failed: %v", err)
+		if errors.Is(err, proxmox.ErrOutcomeUnconfirmed) {
+			return "unconfirmed", "Configuration saved. Proxmox could not confirm activation. Check SDN before retrying Apply."
+		}
+		return "apply_failed", "Configuration saved. Proxmox reported that activation failed. Review the reload task before applying again."
+	}
+	return "applied", ""
+}
+
+func sdnResponseCode(message string) int {
+	if message != "" {
+		return http.StatusBadGateway
+	}
+	return http.StatusOK
+}
+
+func (h *SDNHandler) finishSingleChange(c *gin.Context) {
+	status, message := applyStagedSDN(c.Request.Context(), h.PX, shouldApplySDN(c), 1)
+	c.JSON(sdnResponseCode(message), gin.H{"ok": message == "", "apply_status": status, "error": message})
 }

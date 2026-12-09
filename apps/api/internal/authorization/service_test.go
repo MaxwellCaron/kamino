@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // fakeAuthzDB is a minimal implementation of the dbtx seam (database.DBTX
@@ -176,8 +177,11 @@ func scanInventoryItemWithPermissions(row database.GetInventoryItemWithPermissio
 	*(dest[14].(**int32)) = row.CpuCount
 	*(dest[15].(**int32)) = row.MemoryMb
 	*(dest[16].(**float64)) = row.DiskGb
-	*(dest[17].(*int64)) = row.AllowedMask
-	*(dest[18].(*int64)) = row.DeniedMask
+	*(dest[17].(**string)) = row.ObservationStatus
+	*(dest[18].(*pgtype.Timestamptz)) = row.LastSeenAt
+	*(dest[19].(**string)) = row.ObservedPoolID
+	*(dest[20].(*int64)) = row.AllowedMask
+	*(dest[21].(*int64)) = row.DeniedMask
 	return nil
 }
 
@@ -187,18 +191,23 @@ func scanInventoryItemByID(row database.GetInventoryItemByIDRow, dest ...any) er
 	*(dest[2].(*database.InventoryItemKind)) = row.Kind
 	*(dest[3].(*string)) = row.Name
 	*(dest[4].(**string)) = row.Description
-	*(dest[5].(*bool)) = row.InheritPermissions
-	*(dest[6].(**int32)) = row.DirectVmLimit
-	*(dest[7].(*int32)) = row.EffectiveVmLimit
-	*(dest[8].(*int32)) = row.VmCount
-	*(dest[9].(**string)) = row.Node
-	*(dest[10].(**int32)) = row.Vmid
-	*(dest[11].(**string)) = row.GuestType
-	*(dest[12].(**bool)) = row.IsTemplate
-	*(dest[13].(**string)) = row.Notes
-	*(dest[14].(**int32)) = row.CpuCount
-	*(dest[15].(**int32)) = row.MemoryMb
-	*(dest[16].(**float64)) = row.DiskGb
+	*(dest[5].(**string)) = row.ProxmoxPoolID
+	*(dest[6].(*bool)) = row.OwnsProxmoxPool
+	*(dest[7].(*bool)) = row.InheritPermissions
+	*(dest[8].(**int32)) = row.DirectVmLimit
+	*(dest[9].(*int32)) = row.EffectiveVmLimit
+	*(dest[10].(*int32)) = row.VmCount
+	*(dest[11].(**string)) = row.Node
+	*(dest[12].(**int32)) = row.Vmid
+	*(dest[13].(**string)) = row.GuestType
+	*(dest[14].(**bool)) = row.IsTemplate
+	*(dest[15].(**string)) = row.Notes
+	*(dest[16].(**int32)) = row.CpuCount
+	*(dest[17].(**int32)) = row.MemoryMb
+	*(dest[18].(**string)) = row.ObservationStatus
+	*(dest[19].(*pgtype.Timestamptz)) = row.LastSeenAt
+	*(dest[20].(**string)) = row.ObservedPoolID
+	*(dest[21].(**float64)) = row.DiskGb
 	return nil
 }
 
@@ -213,6 +222,8 @@ func scanVMRecord(row database.GetProxmoxVMByInventoryItemIDRow, dest ...any) er
 	*(dest[7].(**int32)) = row.CpuCount
 	*(dest[8].(**int32)) = row.MemoryMb
 	*(dest[9].(**float64)) = row.DiskGb
+	*(dest[10].(*string)) = row.ObservationStatus
+	*(dest[11].(*string)) = row.ObservedPoolID
 	return nil
 }
 
@@ -401,11 +412,12 @@ func TestGetVMRecordFound(t *testing.T) {
 	upstreamUUID := uuid.New()
 
 	db.vmRecord = database.GetProxmoxVMByInventoryItemIDRow{
-		InventoryItemID: itemID,
-		Node:            "pve1",
-		Vmid:            101,
-		GuestType:       "qemu",
-		UpstreamUuid:    upstreamUUID,
+		ObservationStatus: "present",
+		InventoryItemID:   itemID,
+		Node:              "pve1",
+		Vmid:              101,
+		GuestType:         "qemu",
+		UpstreamUuid:      upstreamUUID,
 	}
 
 	svc := NewService(db, nil)

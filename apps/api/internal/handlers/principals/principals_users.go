@@ -367,7 +367,8 @@ func (h *PrincipalsHandler) EnableUser(c *gin.Context) {
 		Status: &active,
 		ID:     id,
 	}); err != nil {
-		httpx.LogRequestError(c, "mirror account status after enable user", err)
+		httpx.WriteLoggedError(c, http.StatusInternalServerError, "account enabled upstream but its local status could not be updated", "mirror account status after enable user", err)
+		return
 	}
 
 	h.Audit.RecordSuccess(c.Request.Context(), audit.EventParams{
@@ -400,26 +401,12 @@ func (h *PrincipalsHandler) DisableUser(c *gin.Context) {
 
 	inactive := false
 	if err := database.New(h.DB).UpdatePrincipalStatus(c.Request.Context(), database.UpdatePrincipalStatusParams{
-		Status: &inactive,
-		ID:     id,
+		Status: &inactive, ID: id,
 	}); err != nil {
-		httpx.LogRequestError(c, "mirror account status after disable user", err)
-	}
-
-	if err := h.Sessions.RevokePrincipalSessions(c.Request.Context(), id); err != nil {
 		h.Audit.RecordFailure(c.Request.Context(), audit.EventParams{
-			ActorPrincipalID: &principalID,
-			ActionKind:       "principal.user.disable",
-			TargetKind:       "principal",
-			Metadata:         map[string]any{"principal_id": id.String()},
-		}, "session revocation failed")
-		httpx.WriteLoggedError(
-			c,
-			http.StatusInternalServerError,
-			"account disabled but active sessions could not be revoked",
-			"revoke sessions after disable user",
-			err,
-		)
+			ActorPrincipalID: &principalID, ActionKind: "principal.user.disable", TargetKind: "principal", Metadata: map[string]any{"principal_id": id.String()},
+		}, "local deactivation failed")
+		httpx.WriteLoggedError(c, http.StatusInternalServerError, "account disabled upstream but local deactivation failed", "mirror account disable and revoke sessions", err)
 		return
 	}
 

@@ -17,6 +17,8 @@ export const POD_CLONE_ACTIONS = [
 export const POD_CLONE_POWER_ACTIONS_BY_STATUS = {
   running: ["shutdown"],
   stopped: ["start"],
+  busy: [],
+  needs_review: [],
   partial: ["start", "shutdown"],
 } as const satisfies Record<ClonedPodStatus, ReadonlyArray<PodClonePowerAction>>
 
@@ -24,6 +26,7 @@ export function canRunPodCloneAction(
   status: ClonedPodStatus,
   action: PodCloneAction
 ) {
+  if (status === "busy" || status === "needs_review") return false
   if (action === "start" || action === "shutdown") {
     return (
       POD_CLONE_POWER_ACTIONS_BY_STATUS[status] as ReadonlyArray<PodCloneAction>

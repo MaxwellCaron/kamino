@@ -27,7 +27,7 @@ LEFT JOIN LATERAL (
         proxmox_vms.guest_type,
         proxmox_vms.upstream_uuid
     FROM proxmox_vms
-    WHERE proxmox_vms.inventory_item_id = ii.id
+    WHERE proxmox_vms.inventory_item_id = ii.id AND proxmox_vms.observation_status = 'present'
 ) AS pv ON TRUE
 WHERE ii.id = ANY($1::UUID[])
 `
@@ -84,7 +84,7 @@ LEFT JOIN LATERAL (
         proxmox_vms.guest_type,
         proxmox_vms.upstream_uuid
     FROM proxmox_vms
-    WHERE proxmox_vms.inventory_item_id = ii.id
+    WHERE proxmox_vms.inventory_item_id = ii.id AND proxmox_vms.observation_status = 'present'
     FOR UPDATE
 ) AS pv ON TRUE
 WHERE ii.id = ANY($1::UUID[])
@@ -148,7 +148,7 @@ LEFT JOIN LATERAL (
         proxmox_vms.guest_type,
         proxmox_vms.upstream_uuid
     FROM proxmox_vms
-    WHERE proxmox_vms.inventory_item_id = ii.id
+    WHERE proxmox_vms.inventory_item_id = ii.id AND proxmox_vms.observation_status = 'present'
 ) AS pv ON TRUE
 CROSS JOIN LATERAL (
     SELECT
@@ -230,7 +230,7 @@ LEFT JOIN LATERAL (
         proxmox_vms.guest_type,
         proxmox_vms.upstream_uuid
     FROM proxmox_vms
-    WHERE proxmox_vms.inventory_item_id = ii.id
+    WHERE proxmox_vms.inventory_item_id = ii.id AND proxmox_vms.observation_status = 'present'
     FOR UPDATE
 ) AS pv ON TRUE
 CROSS JOIN LATERAL (
@@ -328,7 +328,7 @@ CROSS JOIN LATERAL (
         ii.id
     ) AS gep(allowed_mask, denied_mask)
 ) AS perms
-WHERE (perms.allowed_mask & 1::BIGINT) = 1::BIGINT
+WHERE pv.observation_status = 'present' AND (perms.allowed_mask & 1::BIGINT) = 1::BIGINT
 `
 
 func (q *Queries) ListVisibleVMIDsForPrincipal(ctx context.Context, principalID uuid.UUID) ([]int32, error) {

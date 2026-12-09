@@ -3,12 +3,15 @@ package vms
 import (
 	"context"
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/MaxwellCaron/kamino/internal/authorization"
+	"github.com/MaxwellCaron/kamino/internal/handlertest"
 	"github.com/MaxwellCaron/kamino/internal/proxmox"
+	"github.com/MaxwellCaron/kamino/internal/vmactions"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -31,6 +34,7 @@ var _ vmAuthz = (*fakeVMAuthz)(nil)
 // fakeVMProxmox is a minimal, configurable vmProxmox implementation. Methods
 // without a configured function panic so unexpected Proxmox calls fail loudly.
 type fakeVMProxmox struct {
+	saveNotes                func(string) error
 	identity                 *proxmox.VMIdentity
 	identityErr              error
 	hardwareConfigFn         func(context.Context, string, int) (*proxmox.VMHardwareConfig, error)
@@ -149,7 +153,7 @@ func (f *fakeVMProxmox) RenameVM(ctx context.Context, gt proxmox.GuestType, node
 }
 
 func (f *fakeVMProxmox) UpdateVMNotes(ctx context.Context, gt proxmox.GuestType, node string, vmid int, notes string) error {
-	panic("fakeVMProxmox: UpdateVMNotes not configured for this test")
+	return f.saveNotes(notes)
 }
 
 func (f *fakeVMProxmox) GetVMHardwareConfig(ctx context.Context, node string, vmid int) (*proxmox.VMHardwareConfig, error) {
@@ -204,7 +208,7 @@ func (f *fakeVMProxmox) SetVMUpstreamUUID(ctx context.Context, node string, vmid
 	panic("fakeVMProxmox: SetVMUpstreamUUID not configured for this test")
 }
 
-func (f *fakeVMProxmox) SyncVMPoolMembership(ctx context.Context, node string, vmid int, desiredPool string, path []string) error {
+func (f *fakeVMProxmox) SyncVMPoolMembership(ctx context.Context, node string, vmid int, desiredPool string) error {
 	panic("fakeVMProxmox: SyncVMPoolMembership not configured for this test")
 }
 
@@ -222,4 +226,47 @@ func (f *fakeVMProxmox) ConvertToTemplate(ctx context.Context, node string, vmid
 
 func (f *fakeVMProxmox) DeleteVM(ctx context.Context, gt proxmox.GuestType, node string, vmid int) error {
 	panic("fakeVMProxmox: DeleteVM not configured for this test")
+}
+
+type notesReadback struct {
+	vmImporter
+	read func(uuid.UUID) error
+}
+
+func (r notesReadback) RefreshVM(_ context.Context, id uuid.UUID) error { return r.read(id) }
+
+func TestNotesProviderWriteAndReadbackFailures(t *testing.T) {
+	for _, providerFails := range []bool{false, true} {
+		item, id := uuid.New(), uuid.New()
+		observed := false
+		h := VMHandler{
+			PX: &fakeVMProxmox{identity: &proxmox.VMIdentity{UpstreamUUID: id}, saveNotes: func(notes string) error {
+				if notes != "new notes" {
+					t.Fatalf("unexpected notes %q", notes)
+				}
+				if providerFails {
+					return errors.New("provider rejected update")
+				}
+				return nil
+			}},
+			Authz: &fakeVMAuthz{vmRecord: authorization.VMRecord{InventoryItemID: item, Node: "node1", Vmid: 101, GuestType: "qemu", UpstreamUUID: id}},
+			Importer: notesReadback{read: func(target uuid.UUID) error {
+				if target != item {
+					t.Fatal("wrong item")
+				}
+				observed = true
+				return errors.New("readback unavailable")
+			}},
+			Claims: vmactions.NewClaims(newFakeVMActionClaimsDB()),
+		}
+		r := mountVMItemRoute(http.MethodPut, "/items/:id/vm/notes", uuid.New(), h.UpdateNotes)
+		w := handlertest.DoJSONRequest(r, http.MethodPut, "/items/"+item.String()+"/vm/notes", `{"notes":"new notes"}`)
+		handlertest.AssertStatus(t, w, http.StatusBadGateway)
+		if providerFails == observed {
+			t.Fatalf("providerFails=%v readback=%v", providerFails, observed)
+		}
+		if !providerFails {
+			assertBodyContains(t, w, "Inventory refresh is pending")
+		}
+	}
 }

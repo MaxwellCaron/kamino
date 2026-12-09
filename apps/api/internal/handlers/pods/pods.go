@@ -109,21 +109,22 @@ type publishedPodTaskResponse struct {
 }
 
 type publishedPodResponse struct {
-	ID              uuid.UUID                       `json:"id"`
-	Title           string                          `json:"title"`
-	Slug            string                          `json:"slug"`
-	Description     string                          `json:"description"`
-	Image           string                          `json:"image"`
-	Creators        []publishedPodPrincipalResponse `json:"creators"`
-	CreatedAt       *time.Time                      `json:"created_at"`
-	CloneCount      int32                           `json:"clone_count"`
-	Status          string                          `json:"status"`
-	Audience        []publishedPodPrincipalResponse `json:"audience"`
-	Tasks           []publishedPodTaskResponse      `json:"tasks"`
-	SourceFolder    uuid.UUID                       `json:"source_folder"`
-	NetworkProfile  string                          `json:"network_profile_key"`
-	CloneTargetKey  string                          `json:"clone_target_key"`
-	VirtualMachines []publishedPodVMResponse        `json:"virtual_machines"`
+	TemplatesUnavailable bool                            `json:"templates_unavailable,omitempty"`
+	ID                   uuid.UUID                       `json:"id"`
+	Title                string                          `json:"title"`
+	Slug                 string                          `json:"slug"`
+	Description          string                          `json:"description"`
+	Image                string                          `json:"image"`
+	Creators             []publishedPodPrincipalResponse `json:"creators"`
+	CreatedAt            *time.Time                      `json:"created_at"`
+	CloneCount           int32                           `json:"clone_count"`
+	Status               string                          `json:"status"`
+	Audience             []publishedPodPrincipalResponse `json:"audience"`
+	Tasks                []publishedPodTaskResponse      `json:"tasks"`
+	SourceFolder         uuid.UUID                       `json:"source_folder"`
+	NetworkProfile       string                          `json:"network_profile_key"`
+	CloneTargetKey       string                          `json:"clone_target_key"`
+	VirtualMachines      []publishedPodVMResponse        `json:"virtual_machines"`
 }
 
 type publishedPodCloneOwnerResponse struct {
@@ -180,14 +181,15 @@ type podPowerResultResponse struct {
 }
 
 type catalogPodSummaryResponse struct {
-	ID          uuid.UUID                       `json:"id"`
-	Title       string                          `json:"title"`
-	Slug        string                          `json:"slug"`
-	Description string                          `json:"description"`
-	Image       string                          `json:"image"`
-	Creators    []publishedPodPrincipalResponse `json:"creators"`
-	CreatedAt   *time.Time                      `json:"created_at"`
-	CloneCount  int32                           `json:"clone_count"`
+	TemplatesUnavailable bool                            `json:"templates_unavailable,omitempty"`
+	ID                   uuid.UUID                       `json:"id"`
+	Title                string                          `json:"title"`
+	Slug                 string                          `json:"slug"`
+	Description          string                          `json:"description"`
+	Image                string                          `json:"image"`
+	Creators             []publishedPodPrincipalResponse `json:"creators"`
+	CreatedAt            *time.Time                      `json:"created_at"`
+	CloneCount           int32                           `json:"clone_count"`
 }
 
 type catalogPodQuestionResponse struct {
@@ -206,15 +208,16 @@ type catalogPodTaskResponse struct {
 }
 
 type catalogPodDetailResponse struct {
-	ID          uuid.UUID                       `json:"id"`
-	Title       string                          `json:"title"`
-	Slug        string                          `json:"slug"`
-	Description string                          `json:"description"`
-	Image       string                          `json:"image"`
-	Creators    []publishedPodPrincipalResponse `json:"creators"`
-	CreatedAt   *time.Time                      `json:"created_at"`
-	CloneCount  int32                           `json:"clone_count"`
-	Tasks       []catalogPodTaskResponse        `json:"tasks"`
+	TemplatesUnavailable bool                            `json:"templates_unavailable,omitempty"`
+	ID                   uuid.UUID                       `json:"id"`
+	Title                string                          `json:"title"`
+	Slug                 string                          `json:"slug"`
+	Description          string                          `json:"description"`
+	Image                string                          `json:"image"`
+	Creators             []publishedPodPrincipalResponse `json:"creators"`
+	CreatedAt            *time.Time                      `json:"created_at"`
+	CloneCount           int32                           `json:"clone_count"`
+	Tasks                []catalogPodTaskResponse        `json:"tasks"`
 }
 
 type publishedPodBase struct {

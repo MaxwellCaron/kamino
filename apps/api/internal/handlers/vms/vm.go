@@ -14,7 +14,6 @@ import (
 	"github.com/MaxwellCaron/kamino/internal/podnetwork"
 	"github.com/MaxwellCaron/kamino/internal/proxmox"
 	"github.com/MaxwellCaron/kamino/internal/proxmox/vmstatus"
-	"github.com/MaxwellCaron/kamino/internal/proxmoxsync"
 	"github.com/MaxwellCaron/kamino/internal/vmactions"
 	"github.com/MaxwellCaron/kamino/internal/vmidalloc"
 	"github.com/gin-gonic/gin"
@@ -44,7 +43,7 @@ type vmProxmox interface {
 	CloneVM(ctx context.Context, node string, vmid int, newid int, name string, full bool, target string) error
 	MigrateVM(ctx context.Context, gt proxmox.GuestType, node string, vmid int, target string) error
 	SetVMUpstreamUUID(ctx context.Context, node string, vmid int, upstreamUUID uuid.UUID) error
-	SyncVMPoolMembership(ctx context.Context, node string, vmid int, desiredPool string, path []string) error
+	SyncVMPoolMembership(ctx context.Context, node string, vmid int, desiredPool string) error
 	GetSnapshots(ctx context.Context, gt proxmox.GuestType, node string, vmid int) ([]proxmox.Snapshot, error)
 	DeleteSnapshot(ctx context.Context, gt proxmox.GuestType, node string, vmid int, snapname string) error
 	ConvertToTemplate(ctx context.Context, node string, vmid int) error
@@ -60,9 +59,14 @@ type vmAuthz interface {
 	IsManager(ctx context.Context, principalID uuid.UUID) (bool, error)
 }
 
+type vmImporter interface {
+	RefreshVM(context.Context, uuid.UUID) error
+	SyncVM(context.Context, uuid.UUID, string, int, proxmox.GuestType, uuid.UUID) (uuid.UUID, error)
+}
+
 type VMHandler struct {
 	PX                    vmProxmox
-	Importer              *proxmoxsync.InventoryImporter
+	Importer              vmImporter
 	Service               *inventory.Service
 	Notifier              *vmstatus.Notifier
 	Authz                 vmAuthz

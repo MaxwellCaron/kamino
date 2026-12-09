@@ -1,10 +1,8 @@
 package pods
 
 import (
-	"fmt"
 	"testing"
 
-	"github.com/MaxwellCaron/kamino/internal/proxmox"
 	"github.com/MaxwellCaron/kamino/internal/vmactions"
 	"github.com/google/uuid"
 )
@@ -100,28 +98,6 @@ func TestClonedPodVMAlreadyInPowerState(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := vmactions.PowerAction(tt.action).CanSkipForStatus(tt.status); got != tt.want {
 				t.Errorf("clonedPodVMAlreadyInPowerState(%q, %q) = %v, want %v", tt.action, tt.status, got, tt.want)
-			}
-		})
-	}
-}
-
-func TestIsMissingProxmoxVMError(t *testing.T) {
-	tests := []struct {
-		name string
-		err  error
-		want bool
-	}{
-		{"nil error", nil, false},
-		{"does not exist", fmt.Errorf("VM does not exist"), true},
-		{"not found", fmt.Errorf("404 Not Found"), true},
-		{"no such vm", fmt.Errorf("no such vm 123"), true},
-		{"case insensitive", fmt.Errorf("VM Does Not Exist on node"), true},
-		{"unrelated error", fmt.Errorf("connection refused"), false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := proxmox.IsMissingVMError(tt.err); got != tt.want {
-				t.Errorf("proxmox.IsMissingVMError(%v) = %v, want %v", tt.err, got, tt.want)
 			}
 		})
 	}

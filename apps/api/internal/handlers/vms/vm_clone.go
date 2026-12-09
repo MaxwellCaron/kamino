@@ -250,14 +250,15 @@ func (h *VMHandler) CloneVM(c *gin.Context) {
 				return false
 			}
 
-			if err := h.PX.SetVMUpstreamUUID(c.Request.Context(), targetNode, newID, uuid.New()); err != nil {
-				cleanupProxmoxVM(c.Request.Context(), h.PX, targetNode, newID, "cloned VM identity failure")
-				httpx.WriteLoggedError(c, http.StatusBadGateway, "failed to assign clone identity", "assign cloned vm upstream uuid", err)
+			upstreamUUID := uuid.New()
+			if err := h.PX.SetVMUpstreamUUID(c.Request.Context(), targetNode, newID, upstreamUUID); err != nil {
+				cleanupProxmoxVM(c.Request.Context(), h.PX, targetNode, newID, upstreamUUID, "cloned VM identity failure")
+				httpx.WriteLoggedError(c, http.StatusBadGateway, fmt.Sprintf("Proxmox cloned VM %d on %s. Check its identity before retrying.", newID, targetNode), "assign cloned vm upstream uuid", err)
 				return false
 			}
 
-			if err := h.PX.SyncVMPoolMembership(c.Request.Context(), targetNode, newID, placement.PoolID, placement.Path); err != nil {
-				cleanupProxmoxVM(c.Request.Context(), h.PX, targetNode, newID, "cloned VM pool sync failure")
+			if err := h.PX.SyncVMPoolMembership(c.Request.Context(), targetNode, newID, placement.PoolID); err != nil {
+				cleanupProxmoxVM(c.Request.Context(), h.PX, targetNode, newID, upstreamUUID, "cloned VM pool sync failure")
 				httpx.WriteLoggedError(c, http.StatusBadGateway, "failed to sync VM pool membership", "sync cloned vm pool membership", err)
 				return false
 			}
@@ -272,7 +273,7 @@ func (h *VMHandler) CloneVM(c *gin.Context) {
 						LinkDown: rewrite.LinkDown,
 						Firewall: rewrite.Firewall,
 					}); err != nil {
-						cleanupProxmoxVM(c.Request.Context(), h.PX, targetNode, newID, "cloned VM network scope failure")
+						cleanupProxmoxVM(c.Request.Context(), h.PX, targetNode, newID, upstreamUUID, "cloned VM network scope failure")
 						httpx.WriteLoggedError(c, http.StatusBadGateway, "failed to scope cloned VM network to its pod", "set cloned vm network scope", err)
 						return false
 					}
@@ -280,12 +281,12 @@ func (h *VMHandler) CloneVM(c *gin.Context) {
 
 				clonedHardware, err := h.PX.GetVMHardwareConfig(c.Request.Context(), targetNode, newID)
 				if err != nil {
-					cleanupProxmoxVM(c.Request.Context(), h.PX, targetNode, newID, "cloned VM network scope verification failure")
+					cleanupProxmoxVM(c.Request.Context(), h.PX, targetNode, newID, upstreamUUID, "cloned VM network scope verification failure")
 					httpx.WriteLoggedError(c, http.StatusBadGateway, "failed to verify cloned VM network scope", "verify cloned vm network scope", err)
 					return false
 				}
 				if err := verifyScopedCloneNetworks(rewrites, clonedHardware.Networks); err != nil {
-					cleanupProxmoxVM(c.Request.Context(), h.PX, targetNode, newID, "cloned VM network scope mismatch")
+					cleanupProxmoxVM(c.Request.Context(), h.PX, targetNode, newID, upstreamUUID, "cloned VM network scope mismatch")
 					httpx.WriteLoggedError(c, http.StatusBadGateway, "cloned VM network did not verify against its pod scope", "verify cloned vm network scope", err)
 					return false
 				}
@@ -297,10 +298,10 @@ func (h *VMHandler) CloneVM(c *gin.Context) {
 				targetNode,
 				newID,
 				proxmox.GuestQEMU,
+				upstreamUUID,
 			)
 			if err != nil {
-				cleanupProxmoxVM(c.Request.Context(), h.PX, targetNode, newID, "cloned VM inventory sync failure")
-				httpx.WriteLoggedError(c, http.StatusInternalServerError, "vm cloned in Proxmox but failed to sync inventory metadata", "sync cloned vm inventory metadata", err)
+				httpx.WriteLoggedError(c, http.StatusInternalServerError, fmt.Sprintf("Proxmox cloned VM %d on %s. Inventory refresh is pending. Run Proxmox Sync before retrying.", newID, targetNode), "sync cloned vm inventory metadata", err)
 				return false
 			}
 
@@ -361,7 +362,6 @@ func (h *VMHandler) ConvertToTemplate(c *gin.Context) {
 		itemIDs,
 		authorization.TemplateVM,
 		true,
-		false,
 	)
 
 	ctx := c.Request.Context()
@@ -382,7 +382,7 @@ func (h *VMHandler) ConvertToTemplate(c *gin.Context) {
 				if err := h.PX.ConvertToTemplate(ctx, target.Node, target.VMID); err != nil {
 					return err
 				}
-				if err := h.Service.UpdateInventoryVMIsTemplate(ctx, target.ItemID); err != nil {
+				if err := h.Importer.RefreshVM(ctx, target.ItemID); err != nil {
 					inventorySyncFailed = true
 					return err
 				}

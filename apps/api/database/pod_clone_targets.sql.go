@@ -338,6 +338,32 @@ func (q *Queries) ListPodCloneTargets(ctx context.Context) ([]PodCloneTargets, e
 	return items, nil
 }
 
+const listTargetsUsingVNet = `-- name: ListTargetsUsingVNet :many
+SELECT label FROM pod_clone_targets
+WHERE lan_vnet = $1 OR dmz_vnet = $1 OR wan_bridge = $1
+ORDER BY label
+`
+
+func (q *Queries) ListTargetsUsingVNet(ctx context.Context, vnet string) ([]string, error) {
+	rows, err := q.db.Query(ctx, listTargetsUsingVNet, vnet)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var label string
+		if err := rows.Scan(&label); err != nil {
+			return nil, err
+		}
+		items = append(items, label)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockPodCloneTargetRoles = `-- name: LockPodCloneTargetRoles :exec
 LOCK TABLE pod_clone_targets IN SHARE ROW EXCLUSIVE MODE
 `

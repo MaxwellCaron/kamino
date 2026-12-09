@@ -220,7 +220,7 @@ func (q *Queries) GetPendingRequestByRequesterAndKind(ctx context.Context, arg G
 const lockRequestRequester = `-- name: LockRequestRequester :one
 SELECT id
 FROM principals
-WHERE id = $1
+WHERE id = $1 AND principal_type = 'user' AND status IS TRUE AND retired_at IS NULL
 FOR UPDATE
 `
 

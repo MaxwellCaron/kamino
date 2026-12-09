@@ -7,7 +7,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/MaxwellCaron/kamino/database"
 	"github.com/MaxwellCaron/kamino/internal/proxmox"
@@ -47,7 +49,7 @@ func TestInventoryImportDatabase(t *testing.T) {
 	clone := &proxmox.VMConfigSummary{Name: "clone", UpstreamUUID: sharedUUID, DiskGB: new(float64(8))}
 	persist := func(node string, id int, s *proxmox.VMConfigSummary) {
 		t.Helper()
-		if err := importer.persistVMConfigSummary(ctx, root, node, id, proxmox.GuestQEMU, s, true); err != nil {
+		if err := persistGuest(importer, ctx, root, node, id, s, scanGuest); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -97,7 +99,7 @@ func TestInventoryImportDatabase(t *testing.T) {
 	// Reused locators must never delete old inventory or transfer its ACLs.
 	replacement := *template
 	replacement.UpstreamUUID = uuid.New()
-	if err := importer.persistVMConfigSummary(ctx, root, "node2", 800001, proxmox.GuestQEMU, &replacement, true); err == nil || !strings.Contains(err.Error(), "preserved") {
+	if err := persistGuest(importer, ctx, root, "node2", 800001, &replacement, scanGuest); err == nil || !strings.Contains(err.Error(), "preserved") {
 		t.Fatalf("expected identity conflict, got %v", err)
 	}
 	if get(800001).InventoryItemID != original.InventoryItemID {
@@ -108,7 +110,7 @@ func TestInventoryImportDatabase(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "Folder limit exceeded") {
 		t.Fatalf("ordinary quota bypassed: %v", err)
 	}
-	if err := importer.persistVMConfigSummary(ctx, root, "node1", 800003, proxmox.GuestQEMU, clone, false); err == nil {
+	if err := persistGuest(importer, ctx, root, "node1", 800003, clone, provisionGuest); err == nil {
 		t.Fatal("provisioning bypassed quota")
 	}
 	// A failed import must suppress selected removals and leave existing data intact.
@@ -128,12 +130,12 @@ func TestInventoryImportDatabase(t *testing.T) {
 		t.Fatal("failed import removed existing item")
 	}
 	// A stale removal from the pre-migration diff must not delete the moved item.
-	stale := importer.applyRemove(ctx, q, SyncChange{ID: "node1/800001", Node: "node1", VMID: 800001, ItemID: original.InventoryItemID})
+	stale := importer.applyRemove(ctx, q, SyncChange{ID: "node1/800001", Node: "node1", VMID: 800001, ItemID: original.InventoryItemID}, time.Now())
 	if stale.Status != "skipped" {
 		t.Fatalf("stale migration removal: %+v", stale)
 	}
 	// An unavailable node is not evidence that an existing VM was deleted.
-	offline := importer.applyRemove(ctx, q, SyncChange{ID: "node1/800002", Node: "node1", VMID: 800002, ItemID: cloneID})
+	offline := importer.applyRemove(ctx, q, SyncChange{ID: "node1/800002", Node: "node1", VMID: 800002, ItemID: cloneID}, time.Now())
 	if offline.Status != "skipped" {
 		t.Fatalf("offline removal: %+v", offline)
 	}
@@ -154,7 +156,7 @@ func TestInventoryImportDatabase(t *testing.T) {
 	}))
 	defer disklessServer.Close()
 	importer.client = proxmox.NewHTTPTestClient(disklessServer)
-	if err := importer.importVM(ctx, root, "node1", 800005, proxmox.GuestQEMU); err != nil {
+	if err := observeGuest(importer, ctx, root, "node1", 800005); err != nil {
 		t.Fatal(err)
 	}
 	diskless := get(800005)
@@ -162,24 +164,135 @@ func TestInventoryImportDatabase(t *testing.T) {
 		t.Fatalf("diskless guest was not imported: %+v", diskless)
 	}
 
+	// Observing a different provider pool must not change the app's inventory parent.
+	other, err := q.CreateChildFolder(ctx, database.CreateChildFolderParams{ParentID: &root, Name: "local"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = importer.persistObservation(ctx, guestObservation{VM: proxmox.VM{Node: "node2", VMID: 800001, Type: "qemu", Pool: "operator"}, summary: template}, other, original.InventoryItemID, time.Now(), scanGuest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reloaded := get(800001)
+	if reloaded.ParentID == nil || *reloaded.ParentID != root {
+		t.Fatal("provider observation moved the ACL parent")
+	}
 	rows, err := q.GetAllInventoryItems(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	diff, err := computeSyncDiff([]proxmox.VM{
-		{Node: "node2", VMID: 800001, Name: "renamed", Type: "qemu", Template: 1},
+	diff, err := computeFixtureDiff([]proxmox.VM{
+		{Node: "node2", VMID: 800001, Name: "renamed", Type: "qemu", Template: 1, Pool: "operator"},
 		{Node: "node1", VMID: 800002, Name: "clone", Type: "qemu"},
 		{Node: "node1", VMID: 800005, Name: "VM 800005", Type: "qemu"},
 	}, rows, func(uuid.UUID) ([]string, error) { return nil, nil })
 	if err != nil || len(diff.Adds)+len(diff.Updates)+len(diff.Removes) != 0 {
 		t.Fatalf("sync did not converge: %+v, %v", diff, err)
 	}
-	absentServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "not found", http.StatusNotFound) }))
+	absentServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api2/json/cluster/nextid" {
+			id := r.URL.Query().Get("vmid")
+			if id == "800001" {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"errors":{"vmid":"VMID already exists"}}`))
+			} else {
+				_ = json.NewEncoder(w).Encode(map[string]string{"data": id})
+			}
+			return
+		}
+		http.Error(w, "not found", http.StatusNotFound)
+	}))
 	defer absentServer.Close()
 	importer.client = proxmox.NewHTTPTestClient(absentServer)
-	removed := importer.applyRemove(ctx, q, SyncChange{ID: "node1/800005", Node: "node1", VMID: 800005, ItemID: diskless.InventoryItemID})
+	// A positively absent guest with Kamino policy is retained with its last successful observation.
+	kept := importer.applyRemove(ctx, q, SyncChange{ID: "node2/800001", Kind: SyncChangeRemove, Node: "node2", VMID: 800001, ItemID: original.InventoryItemID}, time.Now())
+	if kept.Status != "skipped" {
+		t.Fatalf("expected preservation: %+v", kept)
+	}
+	// 800001 is still present in the cluster listing. Its ACLs and status must survive the old locator returning 404.
+	originalRow, err := q.GetProxmoxVMByInventoryItemID(ctx, original.InventoryItemID)
+	if err != nil || originalRow.ObservationStatus != "present" {
+		t.Fatalf("lost present binding: %+v %v", originalRow, err)
+	}
+	if _, err := db.Exec(ctx, "INSERT INTO inventory_acl_entries(inventory_item_id,principal_id,effect,permissions) SELECT $1,principal_id,'allow',1 FROM inventory_acl_entries WHERE id=$2", cloneID, aclID); err != nil {
+		t.Fatal(err)
+	}
+	kept = importer.applyRemove(ctx, q, SyncChange{ID: "node1/800002", Kind: SyncChangeRemove, Node: "node1", VMID: 800002, ItemID: cloneID}, time.Now())
+	keptRow, err := q.GetProxmoxVMByInventoryItemID(ctx, cloneID)
+	if kept.Status != "skipped" || err != nil || keptRow.ObservationStatus != "missing" {
+		t.Fatalf("missing ACL referent: %+v %+v %v", kept, keptRow, err)
+	}
+	removed := importer.applyRemove(ctx, q, SyncChange{ID: "node1/800005", Node: "node1", VMID: 800005, ItemID: diskless.InventoryItemID, Actionable: true}, time.Now())
 	if removed.Status != "success" {
 		t.Fatalf("confirmed absence was not reconciled: %+v", removed)
 	}
 
+	t.Run("bound-folder import and config-only refresh", func(t *testing.T) {
+		if _, err := db.Exec(ctx, "UPDATE inventory_items SET proxmox_pool_id='bound-lab' WHERE id=$1", other); err != nil {
+			t.Fatal(err)
+		}
+		guestID := uuid.New()
+		var edited atomic.Bool
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet {
+				t.Errorf("unexpected provider write: %s", r.Method)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case "/api2/json/cluster/resources":
+				pool := "bound-lab"
+				if edited.Load() {
+					pool = "external-move"
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"data": []proxmox.VM{{VMID: 800006, Name: "observed", Node: "node1", Type: "qemu", Pool: pool}}})
+			case "/api2/json/nodes/node1/qemu/800006/config":
+				cores := 1
+				if edited.Load() {
+					cores = 4
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"name": "observed", "cores": cores, "smbios1": "uuid=" + guestID.String(), "memory": 2048}})
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer upstream.Close()
+		importer.client = proxmox.NewHTTPTestClient(upstream)
+		apply := func(sel SyncSelection) {
+			t.Helper()
+			result, err := importer.ApplySync(ctx, sel)
+			if err != nil || len(result) != 1 || result[0].Status != "success" {
+				t.Fatalf("apply: %+v %v", result, err)
+			}
+		}
+		apply(SyncSelection{AddIDs: []string{"node1/800006"}})
+		edited.Store(true)
+		apply(SyncSelection{UpdateIDs: []string{"node1/800006"}})
+		item, err := q.GetProxmoxVMByIdentity(ctx, database.GetProxmoxVMByIdentityParams{UpstreamUuid: guestID, Vmid: 800006})
+		if err != nil || item.ParentID == nil || *item.ParentID != other || item.CpuCount == nil || *item.CpuCount != 4 {
+			t.Fatalf("projection lost local parent or config: %+v %v", item, err)
+		}
+		stored, err := q.GetProxmoxVMByInventoryItemID(ctx, item.InventoryItemID)
+		if err != nil || stored.ObservedPoolID != "external-move" {
+			t.Fatalf("pool readback: %+v %v", stored, err)
+		}
+		diff, err := importer.Plan(ctx)
+		if err != nil || len(diff.Updates) != 0 || len(diff.Adds) != 0 {
+			t.Fatalf("did not converge: %+v %v", diff, err)
+		}
+	})
+
+}
+
+func persistGuest(importer *InventoryImporter, ctx context.Context, root uuid.UUID, node string, id int, summary *proxmox.VMConfigSummary, purpose observationPurpose) error {
+	_, err := importer.persistObservation(ctx, guestObservation{VM: proxmox.VM{Node: node, VMID: id, Type: "qemu"}, summary: summary}, root, uuid.Nil, time.Now(), purpose)
+	return err
+}
+
+func observeGuest(importer *InventoryImporter, ctx context.Context, root uuid.UUID, node string, id int) error {
+	obs := importer.readGuest(ctx, proxmox.VM{Node: node, VMID: id, Type: "qemu"})
+	if obs.err != nil {
+		return obs.err
+	}
+	_, err := importer.persistObservation(ctx, obs, root, uuid.Nil, time.Now(), scanGuest)
+	return err
 }

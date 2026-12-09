@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"sync"
 
 	"github.com/MaxwellCaron/kamino/database"
 	"github.com/MaxwellCaron/kamino/internal/audit"
@@ -35,6 +36,7 @@ const (
 )
 
 var (
+	ErrRequestInactive           = errors.New("requester account is inactive")
 	ErrRequestNotFound           = errors.New("request not found")
 	ErrRequestNotPending         = errors.New("request is not pending")
 	ErrRequestForbidden          = errors.New("forbidden")
@@ -62,15 +64,16 @@ type PersonalPodProvisioner interface {
 }
 
 type Service struct {
-	db           *pgxpool.Pool
-	authz        *authorization.Service
-	inventory    *inventory.Service
-	px           *proxmox.Client
-	actions      *vmactions.Executor
-	notifier     *Notifier
-	audit        *audit.Service
-	personalPods PersonalPodProvisioner
-	vmClaims     vmActionClaimer
+	activeExecutions sync.Map // request IDs currently executing in this API process
+	db               *pgxpool.Pool
+	authz            *authorization.Service
+	inventory        *inventory.Service
+	px               *proxmox.Client
+	actions          *vmactions.Executor
+	notifier         *Notifier
+	audit            *audit.Service
+	personalPods     PersonalPodProvisioner
+	vmClaims         vmActionClaimer
 }
 
 func NewService(
@@ -147,35 +150,4 @@ func (s *Service) recordAuditEvent(
 		ErrorMessage:     errMsg,
 		Metadata:         metadata,
 	})
-}
-
-// RecoverInterruptedRequests runs before serving traffic in the single-API process.
-// Existing executions belong to the departed process; their external outcome is unknown.
-func (s *Service) RecoverInterruptedRequests(ctx context.Context) ([]uuid.UUID, error) {
-	interrupted, err := database.New(s.db).ListExecutingRequests(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	failed := make([]uuid.UUID, 0, len(interrupted))
-	for _, request := range interrupted {
-		if err := ctx.Err(); err != nil {
-			return failed, err
-		}
-		errorMessage := "request execution was interrupted by an API restart; the external outcome is unconfirmed. Check the resource before retrying."
-		if err := s.markExecutionFailedRecord(
-			ctx,
-			request.ID,
-			request.RequesterPrincipalID,
-			request.Kind,
-			nil,
-			errorMessage,
-		); err != nil {
-			log.Printf("failed to recover interrupted request %s: %v", request.ID, err)
-			continue
-		}
-		failed = append(failed, request.ID)
-	}
-
-	return failed, nil
 }

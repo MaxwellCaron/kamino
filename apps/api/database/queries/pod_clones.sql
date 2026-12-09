@@ -180,7 +180,7 @@ FROM cloned_pod_vms cpv
 JOIN inventory_items ii
   ON ii.id = cpv.inventory_item_id
 LEFT JOIN proxmox_vms pv
-  ON pv.inventory_item_id = cpv.inventory_item_id
+  ON pv.inventory_item_id = cpv.inventory_item_id AND pv.observation_status = 'present'
 WHERE cpv.cloned_pod_id = ANY(sqlc.arg(clone_ids)::UUID[])
 ORDER BY cpv.cloned_pod_id, cpv.sort_order ASC;
 

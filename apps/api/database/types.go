@@ -314,13 +314,14 @@ func (ns NullPublishedPodStatus) Value() (driver.Value, error) {
 type RequestEventKind string
 
 const (
-	RequestEventKindSubmitted        RequestEventKind = "submitted"
-	RequestEventKindApproved         RequestEventKind = "approved"
-	RequestEventKindExecutionStarted RequestEventKind = "execution_started"
-	RequestEventKindDenied           RequestEventKind = "denied"
-	RequestEventKindExecuted         RequestEventKind = "executed"
-	RequestEventKindExecutionFailed  RequestEventKind = "execution_failed"
-	RequestEventKindCanceled         RequestEventKind = "canceled"
+	RequestEventKindSubmitted          RequestEventKind = "submitted"
+	RequestEventKindApproved           RequestEventKind = "approved"
+	RequestEventKindExecutionStarted   RequestEventKind = "execution_started"
+	RequestEventKindDenied             RequestEventKind = "denied"
+	RequestEventKindExecuted           RequestEventKind = "executed"
+	RequestEventKindExecutionFailed    RequestEventKind = "execution_failed"
+	RequestEventKindOutcomeUnconfirmed RequestEventKind = "outcome_unconfirmed"
+	RequestEventKindCanceled           RequestEventKind = "canceled"
 )
 
 func (e *RequestEventKind) Scan(src interface{}) error {
@@ -403,13 +404,14 @@ func (ns NullRequestFamily) Value() (driver.Value, error) {
 type RequestStatus string
 
 const (
-	RequestStatusPending         RequestStatus = "pending"
-	RequestStatusApproved        RequestStatus = "approved"
-	RequestStatusExecuting       RequestStatus = "executing"
-	RequestStatusDenied          RequestStatus = "denied"
-	RequestStatusExecuted        RequestStatus = "executed"
-	RequestStatusExecutionFailed RequestStatus = "execution_failed"
-	RequestStatusCanceled        RequestStatus = "canceled"
+	RequestStatusPending            RequestStatus = "pending"
+	RequestStatusApproved           RequestStatus = "approved"
+	RequestStatusExecuting          RequestStatus = "executing"
+	RequestStatusDenied             RequestStatus = "denied"
+	RequestStatusExecuted           RequestStatus = "executed"
+	RequestStatusExecutionFailed    RequestStatus = "execution_failed"
+	RequestStatusOutcomeUnconfirmed RequestStatus = "outcome_unconfirmed"
+	RequestStatusCanceled           RequestStatus = "canceled"
 )
 
 func (e *RequestStatus) Scan(src interface{}) error {
@@ -546,6 +548,50 @@ type PodDevVmNetworkAssignments struct {
 	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
 }
 
+type PodOperationVms struct {
+	OperationID     uuid.UUID  `json:"operation_id"`
+	ExpectedUuid    uuid.UUID  `json:"expected_uuid"`
+	SourceItemID    uuid.UUID  `json:"source_item_id"`
+	Action          string     `json:"action"`
+	GuestType       string     `json:"guest_type"`
+	Node            string     `json:"node"`
+	Vmid            int32      `json:"vmid"`
+	Name            string     `json:"name"`
+	TaskKind        string     `json:"task_kind"`
+	TaskNode        string     `json:"task_node"`
+	TaskUpid        string     `json:"task_upid"`
+	InventoryItemID *uuid.UUID `json:"inventory_item_id"`
+	Observation     string     `json:"observation"`
+}
+
+type PodOperations struct {
+	ID          uuid.UUID          `json:"id"`
+	Kind        string             `json:"kind"`
+	Scope       string             `json:"scope"`
+	FolderID    *uuid.UUID         `json:"folder_id"`
+	NeedsReview bool               `json:"needs_review"`
+	StartedAt   pgtype.Timestamptz `json:"started_at"`
+}
+
+type ProxmoxVms struct {
+	InventoryItemID   uuid.UUID          `json:"inventory_item_id"`
+	Node              string             `json:"node"`
+	Vmid              int32              `json:"vmid"`
+	GuestType         string             `json:"guest_type"`
+	UpstreamUuid      uuid.UUID          `json:"upstream_uuid"`
+	ObservedPoolID    string             `json:"observed_pool_id"`
+	ObservationStatus string             `json:"observation_status"`
+	LastSeenAt        pgtype.Timestamptz `json:"last_seen_at"`
+	LastCheckedAt     pgtype.Timestamptz `json:"last_checked_at"`
+	IsTemplate        bool               `json:"is_template"`
+	Notes             *string            `json:"notes"`
+	CpuCount          *int32             `json:"cpu_count"`
+	MemoryMb          *int32             `json:"memory_mb"`
+	DiskGb            *float64           `json:"disk_gb"`
+	CreatedAt         pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt         pgtype.Timestamptz `json:"updated_at"`
+}
+
 type PublishedPods struct {
 	ID                   uuid.UUID          `json:"id"`
 	Title                string             `json:"title"`
@@ -571,22 +617,6 @@ type RequestEvents struct {
 	ToStatus         RequestStatus      `json:"to_status"`
 	ErrorMessage     *string            `json:"error_message"`
 	CreatedAt        pgtype.Timestamptz `json:"created_at"`
-}
-
-type Requests struct {
-	ID                   uuid.UUID          `json:"id"`
-	Family               RequestFamily      `json:"family"`
-	Kind                 string             `json:"kind"`
-	RequesterPrincipalID uuid.UUID          `json:"requester_principal_id"`
-	ReviewerPrincipalID  *uuid.UUID         `json:"reviewer_principal_id"`
-	Status               RequestStatus      `json:"status"`
-	ReviewedAt           pgtype.Timestamptz `json:"reviewed_at"`
-	ExecutionStartedAt   pgtype.Timestamptz `json:"execution_started_at"`
-	ExecutedAt           pgtype.Timestamptz `json:"executed_at"`
-	CanceledAt           pgtype.Timestamptz `json:"canceled_at"`
-	ExecutionError       *string            `json:"execution_error"`
-	CreatedAt            pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt            pgtype.Timestamptz `json:"updated_at"`
 }
 
 type VmActionClaims struct {

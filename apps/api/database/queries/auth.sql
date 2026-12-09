@@ -1,4 +1,4 @@
--- name: CreateAuthSession :exec
+-- name: CreateAuthSession :execrows
 INSERT INTO auth_sessions (
     id,
     principal_id,
@@ -8,7 +8,13 @@ INSERT INTO auth_sessions (
     ip_address,
     expires_at
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7);
+SELECT sqlc.arg(id), sqlc.arg(principal_id)::uuid, sqlc.arg(token_hash), sqlc.arg(family_id),
+       sqlc.narg(user_agent), sqlc.narg(ip_address), sqlc.arg(expires_at)
+FROM (
+    SELECT p.id FROM principals p
+    WHERE p.id = sqlc.arg(principal_id) AND p.retired_at IS NULL AND p.status IS TRUE AND p.principal_type = 'user'
+    FOR SHARE
+) AS active;
 
 -- name: GetAuthSessionByTokenHashForUpdate :one
 SELECT
@@ -25,6 +31,8 @@ SELECT
     revoked_at
 FROM auth_sessions
 WHERE token_hash = $1
+  AND EXISTS (SELECT 1 FROM principals p WHERE p.id = auth_sessions.principal_id
+              AND p.status IS TRUE AND p.retired_at IS NULL FOR SHARE)
 FOR UPDATE;
 
 -- name: RevokeAuthSession :exec
@@ -57,10 +65,12 @@ WHERE id = $1;
 SELECT EXISTS (
     SELECT 1
     FROM auth_sessions
-    WHERE id = $1
-      AND principal_id = $2
+    WHERE auth_sessions.id = $1
+      AND auth_sessions.principal_id = $2
       AND revoked_at IS NULL
       AND expires_at > now()
+      AND EXISTS (SELECT 1 FROM principals p WHERE p.id = auth_sessions.principal_id
+                  AND p.status IS TRUE AND p.retired_at IS NULL)
 ) AS active;
 
 -- name: IsAuthSessionFamilyActiveForSession :one
@@ -75,6 +85,8 @@ SELECT EXISTS (
       AND anchor.principal_id = $2
       AND active.revoked_at IS NULL
       AND active.expires_at > now()
+      AND EXISTS (SELECT 1 FROM principals p WHERE p.id = active.principal_id
+                  AND p.status IS TRUE AND p.retired_at IS NULL)
 ) AS active;
 
 -- name: RevokeAuthSessionsForPrincipal :execrows

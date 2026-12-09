@@ -91,6 +91,10 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		c.ClientIP(),
 	)
 	if err != nil {
+		if errors.Is(err, auth.ErrInvalidSession) {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "account is unavailable"})
+			return
+		}
 		httpx.WriteLoggedError(c, http.StatusInternalServerError, "failed to create session", "create auth session", err)
 		return
 	}

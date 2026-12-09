@@ -4,10 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/MaxwellCaron/kamino/internal/audit"
 	"github.com/MaxwellCaron/kamino/internal/authorization"
@@ -71,7 +69,6 @@ func (h *InventoryHandler) CreateFolder(c *gin.Context) {
 		inventoryview.WriteInventoryError(c, err)
 		return
 	}
-	h.reflectNewFolderToProxmox(id)
 
 	h.Audit.RecordSuccess(c.Request.Context(), audit.EventParams{
 		ActorPrincipalID: &principalID,
@@ -81,87 +78,6 @@ func (h *InventoryHandler) CreateFolder(c *gin.Context) {
 		Metadata:         map[string]any{"name": req.Name},
 	})
 	c.JSON(http.StatusCreated, gin.H{"id": id})
-}
-
-// EnsureFolderProxmoxPool creates this one folder's Proxmox pool now, synchronously; it never touches any other folder.
-// POST /api/v1/inventory/folders/:id/ensure-proxmox-pool
-func (h *InventoryHandler) EnsureFolderProxmoxPool(c *gin.Context) {
-	principalID, ok := httpx.CurrentPrincipalID(c)
-	if !ok {
-		httpx.WriteUnauthorized(c)
-		return
-	}
-	if !httpx.RequireManagementPermission(c, h.Authz, principalID, authorization.ManagementPermissionAdministrator) {
-		return
-	}
-	if h.PX == nil {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "proxmox client unavailable"})
-		return
-	}
-
-	folderID, err := uuid.Parse(c.Param("id"))
-	if err != nil {
-		httpx.WriteInvalidRequest(c, "invalid id")
-		return
-	}
-
-	ctx := c.Request.Context()
-	poolID, comment, err := h.Service.DesiredPoolForFolder(ctx, folderID)
-	if err != nil {
-		inventoryview.WriteInventoryError(c, err)
-		return
-	}
-	if poolID == "" {
-		c.JSON(http.StatusOK, gin.H{"pool_id": "", "ok": true})
-		return
-	}
-
-	desiredComment := ""
-	if comment != nil {
-		desiredComment = *comment
-	}
-	if err := h.PX.CreatePoolWithComment(ctx, poolID, desiredComment); err != nil {
-		httpx.WriteLoggedError(c, http.StatusBadGateway, "failed to create proxmox pool", "ensure folder proxmox pool", err)
-		return
-	}
-
-	h.Audit.RecordSuccess(ctx, audit.EventParams{
-		ActorPrincipalID: &principalID,
-		ActionKind:       "folder.ensure_proxmox_pool",
-		TargetKind:       "folder",
-		InventoryItemID:  &folderID,
-		Metadata:         map[string]any{"pool_id": poolID},
-	})
-	c.JSON(http.StatusOK, gin.H{"pool_id": poolID, "ok": true})
-}
-
-// reflectNewFolderToProxmox creates the folder's Proxmox pool in the background, best-effort.
-func (h *InventoryHandler) reflectNewFolderToProxmox(folderID uuid.UUID) {
-	if h.PX == nil {
-		return
-	}
-
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-
-		poolID, comment, err := h.Service.DesiredPoolForFolder(ctx, folderID)
-		if err != nil {
-			log.Printf("inventory folder create: failed to resolve desired pool: %v", err)
-			return
-		}
-		if poolID == "" {
-			return
-		}
-
-		desiredComment := ""
-		if comment != nil {
-			desiredComment = *comment
-		}
-		if err := h.PX.CreatePoolWithComment(ctx, poolID, desiredComment); err != nil {
-			log.Printf("inventory folder create: failed to create proxmox pool %q: %v", poolID, err)
-		}
-	}()
 }
 
 // RenameFolder renames a folder without changing its identity.
@@ -298,6 +214,11 @@ func (h *InventoryHandler) DeleteFolder(c *gin.Context) {
 		return
 	}
 
+	if err := h.Service.EnsureFolderHasNoPodOperation(c.Request.Context(), id); err != nil {
+		inventoryview.WriteInventoryError(c, err)
+		return
+	}
+
 	plan, err := h.Service.BuildFolderDeletionPlan(c.Request.Context(), id)
 	if err != nil {
 		inventoryview.WriteInventoryError(c, err)
@@ -310,7 +231,7 @@ func (h *InventoryHandler) DeleteFolder(c *gin.Context) {
 	}
 
 	var metadataErr error
-	cbs := inventoryops.ProxmoxFolderResourceDeletionCallbacks(h.PX, h.Service, func(ctx context.Context) error {
+	cbs := inventoryops.ProxmoxFolderResourceDeletionCallbacks(h.PX, func(ctx context.Context) error {
 		metadataErr = h.Service.DeleteFolder(ctx, id)
 		return metadataErr
 	})

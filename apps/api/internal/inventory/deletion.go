@@ -8,25 +8,25 @@ import (
 	"strings"
 
 	"github.com/MaxwellCaron/kamino/database"
-	"github.com/MaxwellCaron/kamino/internal/proxmox/poolpath"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
 
 type FolderDeletionVM struct {
-	InventoryItemID uuid.UUID
-	Node            string
-	VMID            int32
-	GuestType       string
-	UpstreamUUID    uuid.UUID
-	Name            string
-	IsTemplate      bool
+	InventoryItemID   uuid.UUID
+	Node              string
+	VMID              int32
+	GuestType         string
+	UpstreamUUID      uuid.UUID
+	ObservedPool      string
+	ObservationStatus string
+	Name              string
+	IsTemplate        bool
 }
 
 type FolderDeletionPlan struct {
 	ProxmoxVMs   []FolderDeletionVM
 	ProxmoxPools []string
-	RootPoolID   string
 }
 
 type deletionBlocker struct {
@@ -94,24 +94,20 @@ func buildFolderDeletionPlan(
 		return FolderDeletionPlan{}, err
 	}
 
-	basePath, err := folderPathSegments(id, itemsByID)
-	if err != nil {
-		return FolderDeletionPlan{}, err
-	}
-
-	plan := FolderDeletionPlan{RootPoolID: poolpath.Encode(basePath)}
-
-	var walk func(uuid.UUID, []string)
-	walk = func(itemID uuid.UUID, path []string) {
+	var plan FolderDeletionPlan
+	var walk func(uuid.UUID) error
+	walk = func(itemID uuid.UUID) error {
 		current := itemsByID[itemID]
-
 		if current.Kind == database.InventoryItemKindFolder {
-			plan.ProxmoxPools = append(plan.ProxmoxPools, poolpath.Encode(path))
-			for _, childID := range childrenByParent[itemID] {
-				child := itemsByID[childID]
-				walk(childID, appendFolderPathSegment(path, child.Name))
+			if current.OwnsProxmoxPool && current.ProxmoxPoolID != nil {
+				plan.ProxmoxPools = append(plan.ProxmoxPools, *current.ProxmoxPoolID)
 			}
-			return
+			for _, childID := range childrenByParent[itemID] {
+				if err := walk(childID); err != nil {
+					return err
+				}
+			}
+			return nil
 		}
 
 		isTemplate := current.IsTemplate != nil && *current.IsTemplate
@@ -119,55 +115,27 @@ func buildFolderDeletionPlan(
 		if current.GuestType != nil {
 			guestType = *current.GuestType
 		}
-		if current.Node != nil && current.Vmid != nil {
-			plan.ProxmoxVMs = append(plan.ProxmoxVMs, FolderDeletionVM{
-				InventoryItemID: current.ID,
-				Node:            *current.Node,
-				VMID:            *current.Vmid,
-				GuestType:       guestType,
-				Name:            current.Name,
-				IsTemplate:      isTemplate,
-			})
+		if current.Node == nil || current.Vmid == nil || current.UpstreamUuid == nil || current.ObservedPoolID == nil || current.ObservationStatus == nil {
+			return fmt.Errorf("cannot verify the Proxmox mapping for %q", current.Name)
 		}
+		plan.ProxmoxVMs = append(plan.ProxmoxVMs, FolderDeletionVM{
+			InventoryItemID: current.ID,
+			UpstreamUUID:    *current.UpstreamUuid, ObservedPool: *current.ObservedPoolID, ObservationStatus: *current.ObservationStatus,
+			Node:       *current.Node,
+			VMID:       *current.Vmid,
+			GuestType:  guestType,
+			Name:       current.Name,
+			IsTemplate: isTemplate,
+		})
+		return nil
 	}
 
-	walk(id, basePath)
+	if err := walk(id); err != nil {
+		return FolderDeletionPlan{}, err
+	}
 	sortPoolPathsDeepestFirst(plan.ProxmoxPools)
 
 	return plan, nil
-}
-
-// folderPathSegments returns id's full path relative to the managed root, ordered root-to-leaf.
-func folderPathSegments(id uuid.UUID, itemsByID map[uuid.UUID]database.GetAllInventoryItemsRow) ([]string, error) {
-	path := make([]string, 0, 4)
-
-	current, ok := itemsByID[id]
-	if !ok {
-		return nil, ErrInventoryFolderNotFound
-	}
-
-	for current.ParentID != nil {
-		path = append(path, current.Name)
-
-		parent, ok := itemsByID[*current.ParentID]
-		if !ok {
-			return nil, ErrInventoryParentNotFound
-		}
-		current = parent
-	}
-
-	for left, right := 0, len(path)-1; left < right; left, right = left+1, right-1 {
-		path[left], path[right] = path[right], path[left]
-	}
-
-	return path, nil
-}
-
-func appendFolderPathSegment(path []string, segment string) []string {
-	next := make([]string, 0, len(path)+1)
-	next = append(next, path...)
-	next = append(next, segment)
-	return next
 }
 
 func sortPoolPathsDeepestFirst(poolIDs []string) {
@@ -194,11 +162,7 @@ func (s *Service) BuildFolderDeletionPlan(ctx context.Context, id uuid.UUID) (Fo
 		return FolderDeletionPlan{}, err
 	}
 
-	plan, err := buildFolderDeletionPlan(rows, toDeletionBlockers(blockerRows), id)
-	if err != nil {
-		return FolderDeletionPlan{}, err
-	}
-	return hydrateFolderDeletionVMIdentities(ctx, q, plan)
+	return buildFolderDeletionPlan(rows, toDeletionBlockers(blockerRows), id)
 }
 
 // BuildPublishedPodFolderDeletionPlan is BuildFolderDeletionPlan excluding podID's own blockers, read through the caller's tx.
@@ -223,26 +187,7 @@ func (s *Service) BuildPublishedPodFolderDeletionPlan(
 		return FolderDeletionPlan{}, err
 	}
 
-	plan, err := buildFolderDeletionPlan(rows, toDeletionBlockersExceptPublishedPod(blockerRows), folderID)
-	if err != nil {
-		return FolderDeletionPlan{}, err
-	}
-	return hydrateFolderDeletionVMIdentities(ctx, q, plan)
-}
-
-func hydrateFolderDeletionVMIdentities(
-	ctx context.Context,
-	q *database.Queries,
-	plan FolderDeletionPlan,
-) (FolderDeletionPlan, error) {
-	for i := range plan.ProxmoxVMs {
-		row, err := q.GetProxmoxVMByInventoryItemID(ctx, plan.ProxmoxVMs[i].InventoryItemID)
-		if err != nil {
-			return FolderDeletionPlan{}, fmt.Errorf("loading VM identity for %s: %w", plan.ProxmoxVMs[i].InventoryItemID, err)
-		}
-		plan.ProxmoxVMs[i].UpstreamUUID = row.UpstreamUuid
-	}
-	return plan, nil
+	return buildFolderDeletionPlan(rows, toDeletionBlockersExceptPublishedPod(blockerRows), folderID)
 }
 
 func (s *Service) EnsureInventorySubtreeDeletable(ctx context.Context, id uuid.UUID) error {

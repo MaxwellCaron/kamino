@@ -17,6 +17,7 @@ CREATE TYPE request_status AS ENUM (
     'denied',
     'executed',
     'execution_failed',
+    'outcome_unconfirmed',
     'canceled'
 );
 CREATE TYPE request_event_kind AS ENUM (
@@ -26,6 +27,7 @@ CREATE TYPE request_event_kind AS ENUM (
     'denied',
     'executed',
     'execution_failed',
+    'outcome_unconfirmed',
     'canceled'
 );
 CREATE TYPE inventory_request_power_action AS ENUM (
@@ -113,17 +115,18 @@ CREATE TABLE principals (
     created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
     status              BOOLEAN NULL DEFAULT TRUE,
+    retired_at          TIMESTAMPTZ NULL,
     CONSTRAINT principals_user_full_name_valid
         CHECK (
             full_name IS NULL OR (
                 principal_type = 'user'
-                AND length(trim(full_name)) BETWEEN 1 AND 128
+                AND length(trim(full_name)) > 0
             )
         )
 );
 
 CREATE UNIQUE INDEX ux_principals_provider_external_id
-    ON principals (provider_id, external_id);
+    ON principals (provider_id, external_id) WHERE retired_at IS NULL;
 
 CREATE TABLE reserved_principals (
     principal_id    UUID PRIMARY KEY REFERENCES principals(id) ON DELETE RESTRICT,
@@ -176,6 +179,29 @@ CREATE UNIQUE INDEX ux_auth_sessions_token_hash
 CREATE INDEX ix_auth_sessions_principal_id
     ON auth_sessions (principal_id);
 
+-- Disabling or retiring an identity invalidates existing session families, including
+-- after a later re-enable. Retired principals retain their historical references.
+CREATE FUNCTION deactivate_principal_access() RETURNS TRIGGER LANGUAGE plpgsql AS $$
+BEGIN
+    UPDATE auth_sessions SET revoked_at = now()
+    WHERE principal_id = NEW.id AND revoked_at IS NULL;
+
+    IF NEW.retired_at IS NOT NULL THEN
+        DELETE FROM group_memberships WHERE member_id = NEW.id OR group_id = NEW.id;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER trg_deactivate_principal_access
+AFTER UPDATE OF status, retired_at ON principals
+FOR EACH ROW WHEN (
+    (NEW.status IS NOT TRUE AND OLD.status IS DISTINCT FROM NEW.status)
+    OR (OLD.retired_at IS NULL AND NEW.retired_at IS NOT NULL)
+)
+EXECUTE FUNCTION deactivate_principal_access();
+
+
 CREATE INDEX ix_auth_sessions_family_id
     ON auth_sessions (family_id);
 
@@ -189,6 +215,10 @@ CREATE TABLE inventory_items (
     name                 TEXT NOT NULL,
     description          TEXT NULL,
     inherit_permissions  BOOLEAN NOT NULL DEFAULT true,
+    proxmox_pool_id      TEXT UNIQUE,
+    owns_proxmox_pool    BOOLEAN NOT NULL DEFAULT false,
+    CHECK (proxmox_pool_id IS NULL OR (kind = 'folder' AND btrim(proxmox_pool_id) <> '')),
+    CHECK (NOT owns_proxmox_pool OR proxmox_pool_id IS NOT NULL),
     vm_limit             INTEGER NULL,
     created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -234,6 +264,11 @@ CREATE TABLE proxmox_vms (
     guest_type            TEXT NOT NULL DEFAULT 'qemu'
         CHECK (guest_type IN ('qemu', 'lxc')),
     upstream_uuid         UUID NOT NULL,
+    observed_pool_id      TEXT NOT NULL DEFAULT '',
+    observation_status    TEXT NOT NULL DEFAULT 'present'
+        CHECK (observation_status IN ('present', 'missing', 'conflict')),
+    last_seen_at          TIMESTAMPTZ NULL,
+    last_checked_at       TIMESTAMPTZ NULL,
     is_template           BOOLEAN NOT NULL DEFAULT false,
     notes                 TEXT NULL,
     cpu_count             INTEGER NULL CHECK (cpu_count IS NULL OR cpu_count >= 0),
@@ -347,6 +382,9 @@ CREATE TABLE requests (
     executed_at             TIMESTAMPTZ NULL,
     canceled_at             TIMESTAMPTZ NULL,
     execution_error         TEXT NULL,
+    task_node               TEXT,
+    task_upid               TEXT,
+    CHECK ((task_node IS NULL) = (task_upid IS NULL)),
     created_at              TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at              TIMESTAMPTZ NOT NULL DEFAULT now(),
     CONSTRAINT requests_kind_not_empty
@@ -390,11 +428,11 @@ CREATE INDEX ix_requests_reviewer_created_at
 
 CREATE INDEX ix_requests_completed_updated_at
     ON requests (updated_at DESC, created_at DESC, id DESC)
-    WHERE status IN ('approved', 'executing', 'denied', 'executed', 'execution_failed');
+    WHERE status IN ('approved', 'executing', 'denied', 'executed', 'execution_failed', 'outcome_unconfirmed');
 
 CREATE INDEX ix_requests_requester_history_updated_at
     ON requests (requester_principal_id, updated_at DESC, created_at DESC, id DESC)
-    WHERE status IN ('approved', 'executing', 'denied', 'executed', 'execution_failed');
+    WHERE status IN ('approved', 'executing', 'denied', 'executed', 'execution_failed', 'outcome_unconfirmed');
 
 CREATE TABLE request_events (
     id                  BIGSERIAL PRIMARY KEY,
@@ -1178,7 +1216,7 @@ BEGIN
     SELECT principal_type, provider_id
       INTO group_type, group_provider
       FROM principals
-     WHERE id = NEW.group_id;
+     WHERE id = NEW.group_id AND retired_at IS NULL FOR SHARE;
 
     IF NOT FOUND THEN
         RAISE EXCEPTION 'Group principal does not exist';
@@ -1191,7 +1229,7 @@ BEGIN
     SELECT provider_id
       INTO member_provider
       FROM principals
-     WHERE id = NEW.member_id;
+     WHERE id = NEW.member_id AND retired_at IS NULL FOR SHARE;
 
     IF NOT FOUND THEN
         RAISE EXCEPTION 'Member principal does not exist';
@@ -1539,30 +1577,24 @@ RETURNS TABLE (principal_id UUID)
 LANGUAGE sql
 STABLE
 AS $$
-    WITH RECURSIVE effective_groups AS (
-        SELECT gm.group_id
-        FROM group_memberships gm
-        WHERE gm.member_id = p_user_principal_id
-
-        UNION
-
-        SELECT gm.group_id
-        FROM group_memberships gm
-        JOIN effective_groups eg
-          ON gm.member_id = eg.group_id
+    WITH RECURSIVE active_user AS (
+        SELECT id FROM principals
+        WHERE id = p_user_principal_id AND principal_type = 'user'
+          AND retired_at IS NULL AND status IS TRUE
     ),
-    reserved_groups AS (
-        SELECT rp.principal_id
-        FROM reserved_principals rp
-        WHERE rp.reserved_key = 'all-users'
+    effective_groups AS (
+        SELECT gm.group_id FROM group_memberships gm
+        JOIN active_user ON active_user.id = gm.member_id
+        UNION
+        SELECT gm.group_id FROM group_memberships gm
+        JOIN effective_groups eg ON gm.member_id = eg.group_id
     )
-    SELECT p_user_principal_id
+    SELECT id FROM active_user
     UNION
-    SELECT eg.group_id
-    FROM effective_groups eg
+    SELECT group_id FROM effective_groups
     UNION
-    SELECT rg.principal_id
-    FROM reserved_groups rg;
+    SELECT rp.principal_id FROM reserved_principals rp
+    WHERE rp.reserved_key = 'all-users' AND EXISTS (SELECT 1 FROM active_user);
 $$;
 
 -- ----------------------------------------------------------------------------
@@ -2123,7 +2155,7 @@ all_users_group AS (
         'All Users',
         'Reserved system group automatically applied to every authenticated user.'
     FROM system_provider sp
-    ON CONFLICT (provider_id, external_id)
+    ON CONFLICT (provider_id, external_id) WHERE retired_at IS NULL
     DO UPDATE SET
         name = EXCLUDED.name,
         description = EXCLUDED.description
@@ -2135,3 +2167,31 @@ FROM all_users_group aug
 ON CONFLICT (reserved_key) DO NOTHING;
 
 COMMIT;
+
+-- Retain unfinished pod workflows even if their folder or inventory reference disappears.
+CREATE TABLE pod_operations (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    kind TEXT NOT NULL,
+    scope TEXT NOT NULL UNIQUE,
+    folder_id UUID NULL,
+    needs_review BOOLEAN NOT NULL DEFAULT false,
+    started_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE pod_operation_vms (
+    operation_id UUID NOT NULL REFERENCES pod_operations(id) ON DELETE CASCADE,
+    expected_uuid UUID NOT NULL,
+    source_item_id UUID NOT NULL,
+    action TEXT NOT NULL CHECK (action IN ('clone', 'delete')),
+    guest_type TEXT NOT NULL,
+    node TEXT NOT NULL,
+    vmid INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    task_kind TEXT NOT NULL DEFAULT '',
+    task_node TEXT NOT NULL DEFAULT '',
+    task_upid TEXT NOT NULL DEFAULT '',
+    inventory_item_id UUID NULL,
+    observation TEXT NOT NULL DEFAULT 'Awaiting provider confirmation',
+    PRIMARY KEY (operation_id, vmid)
+);
+CREATE INDEX ix_pod_operation_vms_vmid ON pod_operation_vms (vmid);

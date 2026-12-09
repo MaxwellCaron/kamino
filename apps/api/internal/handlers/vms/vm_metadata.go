@@ -2,7 +2,6 @@ package vms
 
 import (
 	"fmt"
-	"log"
 	"net/http"
 	"strings"
 
@@ -85,7 +84,7 @@ func (h *VMHandler) RenameVM(c *gin.Context) {
 			return false
 		}
 
-		if err := h.Service.UpdateInventoryVMName(ctx, target.ItemID, req.Name); err != nil {
+		if err := h.Importer.RefreshVM(ctx, target.ItemID); err != nil {
 			httpx.WriteLoggedError(c, http.StatusInternalServerError, "vm renamed in Proxmox but failed to refresh inventory metadata", "update inventory name for vm", err)
 			return false
 		}
@@ -102,7 +101,7 @@ func (h *VMHandler) RenameVM(c *gin.Context) {
 	})
 }
 
-// UpdateNotes stores VM notes in Postgres and replicates them to Proxmox.
+// UpdateNotes writes the provider description and refreshes its inventory projection.
 // PUT /api/v1/inventory/items/:id/vm/notes
 func (h *VMHandler) UpdateNotes(c *gin.Context) {
 	principalID, ok := httpx.CurrentPrincipalID(c)
@@ -136,28 +135,21 @@ func (h *VMHandler) UpdateNotes(c *gin.Context) {
 	}
 
 	h.runClaimedVMAction(c, target.ItemID, "update_notes", principalID, func() bool {
-		if err := h.Service.UpdateInventoryVMNotes(c.Request.Context(), target.ItemID, notes); err != nil {
-			httpx.WriteLoggedError(c, http.StatusInternalServerError, "failed to update VM notes", "update vm notes in inventory", err)
+		ctx := c.Request.Context()
+		if err := h.PX.UpdateVMNotes(ctx, target.GuestType, target.Node, target.VMID, notes); err != nil {
+			httpx.WriteLoggedError(c, http.StatusBadGateway, "failed to update notes in Proxmox", "update vm notes", err)
 			return false
 		}
-
+		if err := h.Importer.RefreshVM(ctx, target.ItemID); err != nil {
+			httpx.WriteLoggedError(c, http.StatusBadGateway, "Proxmox saved the notes. Inventory refresh is pending.", "refresh vm notes", err)
+			return false
+		}
 		h.Audit.RecordSuccess(c.Request.Context(), audit.EventParams{
 			ActorPrincipalID: &principalID,
 			ActionKind:       "vm.notes.update",
 			TargetKind:       "vm",
 			InventoryItemID:  &target.ItemID,
 		})
-		if h.PX == nil {
-			c.JSON(http.StatusAccepted, gin.H{"ok": true, "synced": false})
-			return true
-		}
-
-		if err := h.PX.UpdateVMNotes(c.Request.Context(), target.GuestType, target.Node, target.VMID, notes); err != nil {
-			log.Printf("vm notes saved to postgres but proxmox sync is pending for %s/%d: %v", target.Node, target.VMID, err)
-			c.JSON(http.StatusAccepted, gin.H{"ok": true, "synced": false})
-			return true
-		}
-
 		c.JSON(http.StatusOK, gin.H{"ok": true, "synced": true})
 		return true
 	})

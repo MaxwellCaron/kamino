@@ -193,13 +193,15 @@ func TestUpdateAccessUserUsesEscapedPath(t *testing.T) {
 	if err := client.UpdateAccessUser(
 		context.Background(),
 		"alice@ad",
-		"updated",
-		&enabled,
+		AccessUserUpdate{Comment: new(""), FirstName: new("A"), LastName: new(""), Enabled: &enabled},
 	); err != nil {
 		t.Fatalf("UpdateAccessUser() error = %v", err)
 	}
 	if !strings.Contains(path, "alice@ad") {
 		t.Fatalf("path = %q, want userid in path", path)
+	}
+	if !form.Has("comment") || form.Get("firstname") != "A" || !form.Has("lastname") {
+		t.Fatalf("missing profile fields: %v", form)
 	}
 	if form.Has("groups") || form.Has("append") {
 		t.Fatalf("ordinary user update unexpectedly changed groups: %v", form)

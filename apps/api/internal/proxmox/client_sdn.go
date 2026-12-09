@@ -3,11 +3,21 @@ package proxmox
 import (
 	"context"
 	"fmt"
+	"strings"
+	"time"
 )
 
 func (c *Client) GetVNets(ctx context.Context) ([]VNet, error) {
+	return c.getVNets(ctx, "/api2/json/cluster/sdn/vnets?running=1")
+}
+
+func (c *Client) GetConfiguredVNets(ctx context.Context) ([]VNet, error) {
+	return c.getVNets(ctx, "/api2/json/cluster/sdn/vnets")
+}
+
+func (c *Client) getVNets(ctx context.Context, path string) ([]VNet, error) {
 	var resp apiResponse[[]VNet]
-	if err := c.get(ctx, "/api2/json/cluster/sdn/vnets", &resp); err != nil {
+	if err := c.get(ctx, path, &resp); err != nil {
 		return nil, fmt.Errorf("fetching VNets: %w", err)
 	}
 	return resp.Data, nil
@@ -38,5 +48,22 @@ func (c *Client) DeleteVNet(ctx context.Context, vnet string) error {
 }
 
 func (c *Client) ApplySDN(ctx context.Context) error {
-	return c.put(ctx, "/api2/json/cluster/sdn", nil, nil)
+	var resp apiResponse[string]
+	if err := c.put(ctx, "/api2/json/cluster/sdn", nil, &resp); err != nil {
+		return err
+	}
+	parts := strings.SplitN(resp.Data, ":", 3)
+	if len(parts) != 3 || parts[0] != "UPID" || parts[1] == "" {
+		return fmt.Errorf("%w: missing SDN reload task identifier", ErrOutcomeUnconfirmed)
+	}
+	wait, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	status, err := c.waitForTaskResult(wait, parts[1], resp.Data)
+	if err != nil {
+		return err
+	}
+	if status.ExitStatus != "OK" {
+		return fmt.Errorf("%w: SDN reload finished with %s", ErrOutcomeUnconfirmed, status.ExitStatus)
+	}
+	return nil
 }

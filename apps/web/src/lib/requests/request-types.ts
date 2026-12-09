@@ -4,9 +4,12 @@ export type ApiRequesterRequestScope = "pending" | "history"
 export type ApiRequestStatus =
   | "pending"
   | "approved"
+  | "executing"
   | "denied"
   | "executed"
+  | "outcome_unconfirmed"
   | "execution_failed"
+  | "canceled"
 
 export type ApiRequestInventoryPayload = {
   item_id?: string | null
@@ -31,6 +34,7 @@ export type ApiRequestSummary = {
   reviewer_username?: string | null
   reviewed_at?: string | null
   executed_at?: string | null
+  canceled_at?: string | null
   execution_error?: string | null
   created_at?: string | null
   updated_at?: string | null
@@ -49,8 +53,8 @@ export type ApiRequestEvent = {
   event_kind: string
   actor_principal_id?: string | null
   actor_username?: string | null
-  from_status?: string | null
-  to_status: string
+  from_status?: ApiRequestStatus | null
+  to_status: ApiRequestStatus
   error_message?: string | null
   created_at?: string | null
 }
@@ -74,5 +78,6 @@ export type ApiManagerRequestStatusCounts = {
   approved: number
   denied: number
   executed: number
+  outcome_unconfirmed: number
   execution_failed: number
 }
