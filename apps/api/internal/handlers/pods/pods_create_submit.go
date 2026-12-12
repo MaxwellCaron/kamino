@@ -123,15 +123,10 @@ func (h *PodsHandler) Create(c *gin.Context) {
 	}
 	c.Request = c.Request.WithContext(ctx)
 	defer h.reviewUnfinishedPodOperation(ctx)
-	podFolderID, err := h.Service.CreateFolder(c.Request.Context(), podsFolderID, req.Name)
-	if err != nil {
-		progress.Fail(inventoryRequestError(err).UserMessage)
-		inventoryview.WriteInventoryError(c, err)
-		return
-	}
-
-	if err := database.New(h.DB).SetPodOperationFolder(ctx, database.SetPodOperationFolderParams{ID: podOperationID(ctx), FolderID: &podFolderID}); err != nil {
-		httpx.WriteRequestError(c, checkpointError(err))
+	podFolderID, poolErr := h.createOperationPool(ctx, podsFolderID, req.Name)
+	if poolErr != nil {
+		progress.Fail(poolErr.UserMessage)
+		httpx.WriteRequestError(c, poolErr)
 		return
 	}
 	var devBatch *vmidalloc.Batch
@@ -143,16 +138,6 @@ func (h *PodsHandler) Create(c *gin.Context) {
 		}
 		devBatch.Release()
 	}()
-
-	if err := h.Service.ReplaceInventoryACL(c.Request.Context(), podFolderID, []inventory.ACLEntryInput{{
-		PrincipalID: principalID,
-		Effect:      database.InventoryAceEffectAllow,
-		Permissions: int64(authorization.FullAccessMask),
-	}}); err != nil {
-		progress.Fail("failed to apply Pod creator permissions")
-		httpx.WriteLoggedError(c, http.StatusInternalServerError, "failed to apply Pod creator permissions", "replace source Pod folder ACL", err)
-		return
-	}
 
 	if !httpx.RequireInventoryPermission(c, h.Authz, principalID, podFolderID, authorization.CreateFolder) {
 		progress.Fail("forbidden")

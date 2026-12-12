@@ -2,8 +2,10 @@ package authorization
 
 import (
 	"context"
+	"errors"
 
 	"github.com/MaxwellCaron/kamino/database"
+	"github.com/MaxwellCaron/kamino/internal/proxmox"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -13,6 +15,18 @@ func (s *Service) ResolveVMItemID(
 	node string,
 	vmid int32,
 ) (uuid.UUID, error) {
+	if s.Native != nil {
+		snap, err := s.Native.List(ctx)
+		if err != nil {
+			return uuid.Nil, err
+		}
+		for _, item := range snap.Items {
+			if item.Vmid != nil && *item.Vmid == vmid && *item.Node == node {
+				return item.ID, nil
+			}
+		}
+		return uuid.Nil, pgx.ErrNoRows
+	}
 	return database.New(s.db).GetInventoryItemIDByProxmoxVM(ctx, database.GetInventoryItemIDByProxmoxVMParams{
 		Node: node,
 		Vmid: vmid,
@@ -20,6 +34,9 @@ func (s *Service) ResolveVMItemID(
 }
 
 func (s *Service) GetVMRecord(ctx context.Context, itemID uuid.UUID) (VMRecord, error) {
+	if s.Native != nil && proxmox.SessionCacheKey(ctx) != "" {
+		return s.nativeVMRecord(ctx, itemID, false)
+	}
 	row, err := database.New(s.db).GetProxmoxVMByInventoryItemID(ctx, itemID)
 	if err != nil {
 		return VMRecord{}, err
@@ -49,6 +66,26 @@ func (s *Service) ResolveVMItems(
 		return result, nil
 	}
 
+	if s.Native != nil {
+		for _, id := range itemIDs {
+			item, err := s.Native.AuthorizedItem(ctx, id)
+			if errors.Is(err, pgx.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			access := VMItemAccess{Allowed: NativeMask(item).Has(required), HasVM: item.Vmid != nil}
+			if access.Allowed && access.HasVM {
+				access.Record, err = s.nativeVMRecord(ctx, id, lock && required != PowerVM)
+				if err != nil {
+					return nil, err
+				}
+			}
+			result[id] = access
+		}
+		return result, nil
+	}
 	q := database.New(s.db)
 	isAdmin, err := s.HasProtectedAccess(ctx, principalID)
 	if err != nil {
@@ -161,6 +198,9 @@ func (s *Service) ResolveVMItems(
 // window; vm_action_claims is the actual mutation boundary. The row lock only
 // persists for the lifetime of a surrounding transaction.
 func (s *Service) GetVMRecordForUpdate(ctx context.Context, itemID uuid.UUID) (VMRecord, error) {
+	if s.Native != nil && proxmox.SessionCacheKey(ctx) != "" {
+		return s.nativeVMRecord(ctx, itemID, true)
+	}
 	row, err := database.New(s.db).GetProxmoxVMByInventoryItemIDForUpdate(ctx, itemID)
 	if err != nil {
 		return VMRecord{}, err
@@ -183,6 +223,9 @@ func (s *Service) FilterVisibleStatuses(
 	principalID uuid.UUID,
 	statuses map[int]string,
 ) (map[int]string, error) {
+	if s.Native != nil {
+		return s.Native.VisibleStatuses(ctx)
+	}
 	isAdmin, err := s.HasProtectedAccess(ctx, principalID)
 	if err != nil {
 		return nil, err

@@ -103,7 +103,7 @@ func (q *Queries) ListPodOperationVMs(ctx context.Context, operationID uuid.UUID
 }
 
 const listPodOperationsForReview = `-- name: ListPodOperationsForReview :many
-SELECT id, kind, scope, folder_id, needs_review, started_at FROM pod_operations WHERE needs_review ORDER BY started_at
+SELECT id, kind, scope, target_pool, folder_id, needs_review, started_at FROM pod_operations WHERE needs_review ORDER BY started_at
 `
 
 func (q *Queries) ListPodOperationsForReview(ctx context.Context) ([]PodOperations, error) {
@@ -119,6 +119,7 @@ func (q *Queries) ListPodOperationsForReview(ctx context.Context) ([]PodOperatio
 			&i.ID,
 			&i.Kind,
 			&i.Scope,
+			&i.TargetPool,
 			&i.FolderID,
 			&i.NeedsReview,
 			&i.StartedAt,
@@ -133,36 +134,35 @@ func (q *Queries) ListPodOperationsForReview(ctx context.Context) ([]PodOperatio
 	return items, nil
 }
 
-const listPodsWithUnavailableTemplates = `-- name: ListPodsWithUnavailableTemplates :many
-SELECT p.id FROM published_pods p
-WHERE p.id = ANY($1::uuid[])
-AND (NOT EXISTS (SELECT 1 FROM published_pod_vms v WHERE v.pod_id = p.id)
-     OR EXISTS (
-        SELECT 1 FROM published_pod_vms v
-        LEFT JOIN proxmox_vms vm ON vm.inventory_item_id = CASE WHEN v.is_router
-            THEN $2::uuid ELSE v.source_inventory_item_id END
-        WHERE v.pod_id = p.id AND (vm.inventory_item_id IS NULL OR vm.observation_status <> 'present' OR NOT vm.is_template)
-     ))
+const listPodTemplateReferences = `-- name: ListPodTemplateReferences :many
+SELECT pod_id, (CASE WHEN is_router THEN $1::uuid ELSE source_inventory_item_id END)::uuid AS item_id
+FROM published_pod_vms
+WHERE pod_id = ANY($2::uuid[])
 `
 
-type ListPodsWithUnavailableTemplatesParams struct {
-	PodIds           []uuid.UUID `json:"pod_ids"`
+type ListPodTemplateReferencesParams struct {
 	RouterTemplateID uuid.UUID   `json:"router_template_id"`
+	PodIds           []uuid.UUID `json:"pod_ids"`
 }
 
-func (q *Queries) ListPodsWithUnavailableTemplates(ctx context.Context, arg ListPodsWithUnavailableTemplatesParams) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, listPodsWithUnavailableTemplates, arg.PodIds, arg.RouterTemplateID)
+type ListPodTemplateReferencesRow struct {
+	PodID  uuid.UUID `json:"pod_id"`
+	ItemID uuid.UUID `json:"item_id"`
+}
+
+func (q *Queries) ListPodTemplateReferences(ctx context.Context, arg ListPodTemplateReferencesParams) ([]ListPodTemplateReferencesRow, error) {
+	rows, err := q.db.Query(ctx, listPodTemplateReferences, arg.RouterTemplateID, arg.PodIds)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []uuid.UUID
+	var items []ListPodTemplateReferencesRow
 	for rows.Next() {
-		var id uuid.UUID
-		if err := rows.Scan(&id); err != nil {
+		var i ListPodTemplateReferencesRow
+		if err := rows.Scan(&i.PodID, &i.ItemID); err != nil {
 			return nil, err
 		}
-		items = append(items, id)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -325,6 +325,22 @@ func (q *Queries) RecordPodOperationVM(ctx context.Context, arg RecordPodOperati
 		arg.GuestType,
 	)
 	return err
+}
+
+const recordPodPoolIntent = `-- name: RecordPodPoolIntent :one
+UPDATE pod_operations SET target_pool = $2 WHERE id = $1 AND NOT needs_review RETURNING id
+`
+
+type RecordPodPoolIntentParams struct {
+	ID         uuid.UUID `json:"id"`
+	TargetPool string    `json:"target_pool"`
+}
+
+func (q *Queries) RecordPodPoolIntent(ctx context.Context, arg RecordPodPoolIntentParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, recordPodPoolIntent, arg.ID, arg.TargetPool)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
 }
 
 const setPodOperationFolder = `-- name: SetPodOperationFolder :exec

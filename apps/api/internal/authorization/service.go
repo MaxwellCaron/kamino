@@ -5,6 +5,8 @@ import (
 	"errors"
 
 	"github.com/MaxwellCaron/kamino/database"
+	"github.com/MaxwellCaron/kamino/internal/nativeinventory"
+	"github.com/MaxwellCaron/kamino/internal/principals"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -21,11 +23,14 @@ type dbtx interface {
 }
 
 type Service struct {
+	RealmMembership             func(context.Context, uuid.UUID) (principals.Membership, error)
+	Native                      *nativeinventory.Service
 	db                          dbtx
 	protectedManagementGroupIDs map[uuid.UUID]struct{}
 }
 
 type VMRecord struct {
+	ProviderOnly    bool
 	InventoryItemID uuid.UUID
 	Node            string
 	Vmid            int32
@@ -64,21 +69,25 @@ func (s *Service) EffectivePermissions(
 	principalID uuid.UUID,
 	itemID uuid.UUID,
 ) (EffectivePermissions, error) {
+	if s.Native != nil {
+		item, err := s.Native.AuthorizedItem(ctx, itemID)
+		if err != nil {
+			return EffectivePermissions{}, err
+		}
+		return EffectivePermissions{AllowedMask: NativeMask(item)}, nil
+	}
+
 	isAdmin, err := s.HasProtectedAccess(ctx, principalID)
 	if err != nil {
 		return EffectivePermissions{}, err
 	}
 	if isAdmin {
-		row, err := database.New(s.db).GetInventoryItemByID(ctx, itemID)
+		_, err := database.New(s.db).GetInventoryItemByID(ctx, itemID)
 		if err != nil {
 			return EffectivePermissions{}, err
 		}
 
-		return EffectivePermissionsForTargetKind(
-			targetKindForInventoryItemKind(row.Kind),
-			FullAccessMask,
-			0,
-		), nil
+		return EffectivePermissions{AllowedMask: FullAccessMask}, nil
 	}
 
 	row, err := database.New(s.db).GetInventoryItemWithPermissions(ctx, database.GetInventoryItemWithPermissionsParams{
@@ -89,11 +98,7 @@ func (s *Service) EffectivePermissions(
 		return EffectivePermissions{}, err
 	}
 
-	return EffectivePermissionsForTargetKind(
-		targetKindForInventoryItemKind(row.Kind),
-		Mask(row.AllowedMask),
-		Mask(row.DeniedMask),
-	), nil
+	return EffectivePermissions{AllowedMask: Mask(row.AllowedMask), DeniedMask: Mask(row.DeniedMask)}, nil
 }
 
 func (s *Service) Has(
@@ -102,6 +107,10 @@ func (s *Service) Has(
 	itemID uuid.UUID,
 	required Mask,
 ) (bool, error) {
+	if s.Native != nil {
+		effective, err := s.EffectivePermissions(ctx, principalID, itemID)
+		return effective.Has(required), err
+	}
 	isAdmin, err := s.HasProtectedAccess(ctx, principalID)
 	if err != nil {
 		return false, err
@@ -148,6 +157,24 @@ func (s *Service) HasAny(
 	principalID uuid.UUID,
 	required Mask,
 ) (bool, error) {
+	if s.Native != nil {
+		snap, err := s.Native.List(ctx)
+		if err != nil {
+			return false, err
+		}
+		for _, i := range snap.Items {
+			if i.Kind == database.InventoryItemKindFolder && NativeMask(i).Has(required) {
+				item, err := s.Native.AuthorizedItem(ctx, i.ID)
+				if err != nil {
+					return false, err
+				}
+				if NativeMask(item).Has(required) {
+					return true, nil
+				}
+			}
+		}
+		return false, nil
+	}
 	isAdmin, err := s.HasProtectedAccess(ctx, principalID)
 	if err != nil {
 		return false, err
@@ -189,11 +216,11 @@ func (s *Service) EffectiveManagementPermissions(
 	ctx context.Context,
 	principalID uuid.UUID,
 ) (EffectiveManagementPermissions, error) {
-	isAdmin, err := s.HasProtectedAccess(ctx, principalID)
+	membership, err := s.Membership(ctx, principalID)
 	if err != nil {
 		return EffectiveManagementPermissions{}, err
 	}
-	if isAdmin {
+	if containsProtectedPrincipal(membership.PrincipalIDs, s.protectedManagementGroupIDs) {
 		grants, err := ExpandEffectiveManagementPermissions([]ManagementPermission{
 			ManagementPermissionAdministrator,
 		})
@@ -204,7 +231,7 @@ func (s *Service) EffectiveManagementPermissions(
 		return EffectiveManagementPermissions{Grants: grants}, nil
 	}
 
-	keys, err := database.New(s.db).ListEffectiveManagementPermissionKeys(ctx, principalID)
+	keys, err := database.New(s.db).ListEffectiveManagementPermissionKeys(ctx, membership.PrincipalIDs)
 	if err != nil {
 		return EffectiveManagementPermissions{}, err
 	}

@@ -1,19 +1,8 @@
-import type {
-  ApiTreeNode,
-  ApiTreeNodePermissions,
-} from "./inventory-types"
-import {
-  InventoryPermissionBits,
-  canRequestInventoryPermission,
-  hasInventoryPermission,
-} from "./inventory-permissions"
+import type { ApiTreeNode, ApiTreeNodePermissions } from "./inventory-types"
 import type { InventoryPermissionKey } from "./inventory-permissions"
-
-export type InventoryCapabilityMode = "direct" | "request" | null
 
 export type InventoryCapability = {
   enabled: boolean
-  mode: InventoryCapabilityMode
   visible: boolean
 }
 
@@ -25,69 +14,31 @@ const FOLDER_ACTION_PERMISSION_KEYS = [
   "managePermissions",
 ] satisfies Array<InventoryPermissionKey>
 
-function getPermissionBit(permission: InventoryPermissionKey | number) {
-  return typeof permission === "number"
-    ? permission
-    : InventoryPermissionBits[permission]
-}
 
 function directCapability(enabled: boolean): InventoryCapability {
   return {
     enabled,
-    mode: enabled ? "direct" : null,
     visible: enabled,
   }
 }
 
-function modeCapability(mode: InventoryCapabilityMode): InventoryCapability {
-  return {
-    enabled: mode !== null,
-    mode,
-    visible: mode !== null,
-  }
-}
-
-export function getInventoryPermissionMode(
-  permissions: ApiTreeNodePermissions | undefined,
-  permission: InventoryPermissionKey | number
-): InventoryCapabilityMode {
-  const bit = getPermissionBit(permission)
-
-  if (hasInventoryPermission(permissions, bit)) {
-    return "direct"
-  }
-
-  if (canRequestInventoryPermission(permissions, bit)) {
-    return "request"
-  }
-
-  return null
-}
-
 export function hasDirectInventoryCapability(
   permissions: ApiTreeNodePermissions | undefined,
-  permission: InventoryPermissionKey | number
+  permission: InventoryPermissionKey
 ) {
-  return hasInventoryPermission(permissions, getPermissionBit(permission))
+  return permissions?.includes(permission) ?? false
 }
 
 function getDirectInventoryCapability(
   permissions: ApiTreeNodePermissions | undefined,
-  permission: InventoryPermissionKey | number
+  permission: InventoryPermissionKey
 ) {
   return directCapability(hasDirectInventoryCapability(permissions, permission))
 }
 
-function getRequestableInventoryCapability(
-  permissions: ApiTreeNodePermissions | undefined,
-  permission: InventoryPermissionKey | number
-) {
-  return modeCapability(getInventoryPermissionMode(permissions, permission))
-}
-
 function hasAnyDirectInventoryCapability(
   permissions: ApiTreeNodePermissions | undefined,
-  permissionsToCheck: Array<InventoryPermissionKey | number>
+  permissionsToCheck: Array<InventoryPermissionKey>
 ) {
   return permissionsToCheck.some((permission) =>
     hasDirectInventoryCapability(permissions, permission)
@@ -144,15 +95,18 @@ export function getVmCapabilities(
   const migrate =
     options.isTemplate || isLxc
       ? directCapability(false)
-      : getDirectInventoryCapability(permissions, "createVm")
+      : getDirectInventoryCapability(permissions, "migrateVm")
   const notes = getDirectInventoryCapability(permissions, "renameVm")
   const power = options.isTemplate
-    ? modeCapability(null)
-    : getRequestableInventoryCapability(permissions, "powerVm")
+    ? directCapability(false)
+    : getDirectInventoryCapability(permissions, "powerVm")
   const rename = getDirectInventoryCapability(permissions, "renameVm")
   const snapshot = options.isTemplate
-    ? modeCapability(null)
-    : getRequestableInventoryCapability(permissions, "snapshotVm")
+    ? directCapability(false)
+    : getDirectInventoryCapability(permissions, "snapshotVm")
+  const rollbackSnapshot = options.isTemplate
+    ? directCapability(false)
+    : getDirectInventoryCapability(permissions, "rollbackSnapshotVm")
   const template =
     options.isTemplate || isLxc
       ? directCapability(false)
@@ -187,6 +141,7 @@ export function getVmCapabilities(
     power,
     rename,
     snapshot,
+    rollbackSnapshot,
     template,
     viewSnapshots,
   }

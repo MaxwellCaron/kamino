@@ -261,6 +261,10 @@ func (h *PodsHandler) acquirePodCloneClaim(
 	}
 
 	if err := h.PodCloneClaims.Claim(c.Request.Context(), podID, userPrincipalID, action, actorPrincipalID); err != nil {
+		if errors.Is(err, vmactions.ErrPodAlreadyCloned) {
+			httpx.WriteConflict(c, "pod already cloned")
+			return false
+		}
 		if vmactions.IsActionInProgress(err) {
 			writePodCloneActionInProgress(c)
 			return false

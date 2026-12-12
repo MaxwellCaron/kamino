@@ -125,7 +125,11 @@ func (s *Service) HasProtectedAccess(
 	ctx context.Context,
 	principalID uuid.UUID,
 ) (bool, error) {
-	return HasProtectedPrincipalAccess(ctx, s.db, principalID, s.protectedManagementGroupIDs)
+	if len(s.protectedManagementGroupIDs) == 0 {
+		return false, nil
+	}
+	membership, err := s.Membership(ctx, principalID)
+	return containsProtectedPrincipal(membership.PrincipalIDs, s.protectedManagementGroupIDs), err
 }
 
 func (s *Service) IsProtectedManagementGroup(principalID uuid.UUID) bool {

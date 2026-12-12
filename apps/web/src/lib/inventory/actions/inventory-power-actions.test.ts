@@ -8,7 +8,7 @@ import {
   collectFolderPowerTargets,
   createInventoryPowerActionToastOptions,
 } from "@/lib/inventory/actions/inventory-power-actions"
-import { InventoryPermissionBits } from "@/lib/inventory/inventory-permissions"
+import { InventoryPermissionKeys } from "@/lib/inventory/inventory-permissions"
 import type { QueryClient } from "@tanstack/react-query"
 import { vmPowerAction } from "@/lib/vms/vm-api"
 
@@ -17,24 +17,20 @@ vi.mock("@/lib/vms/vm-api", () => ({
   vmStatusQueryOptions: { queryKey: ["vm-status"] },
 }))
 
-const powerVmMask = InventoryPermissionBits.powerVm
-const viewMask = InventoryPermissionBits.view
+const powerPermissions = [InventoryPermissionKeys.powerVm]
+const viewPermissions = [InventoryPermissionKeys.view]
 
 function vmNode(
   id: string,
   name: string,
-  allowedMask: number,
+  permissions: ApiTreeNode["permissions"],
   isTemplate = false
 ): ApiTreeNode {
   return {
     id,
     name,
     kind: "vm",
-    permissions: {
-      allowed_mask: allowedMask,
-      denied_mask: 0,
-      request_mask: 0,
-    },
+    permissions,
     vm: {
       node: "pve1",
       vmid: Number(id.replace(/\D/g, "")) || 100,
@@ -53,11 +49,7 @@ function folderNode(
     id,
     name,
     kind: "folder",
-    permissions: {
-      allowed_mask: viewMask,
-      denied_mask: 0,
-      request_mask: 0,
-    },
+    permissions: viewPermissions,
     children,
   }
 }
@@ -67,7 +59,7 @@ function makeTarget(id: string): SelectedVmItem {
     id,
     name: `VM ${id}`,
     kind: "vm",
-    permissions: { allowed_mask: 0, denied_mask: 0, request_mask: 0 },
+    permissions: [],
     vm: {
       node: "pve1",
       vmid: 100,
@@ -81,9 +73,9 @@ describe("collectFolderPowerTargets", () => {
   it("collects non-template VMs in the folder subtree when all have powerVm", () => {
     const tree = [
       folderNode("folder-1", "Lab", [
-        vmNode("vm-1", "VM One", powerVmMask),
+        vmNode("vm-1", "VM One", powerPermissions),
         folderNode("subfolder-1", "Nested", [
-          vmNode("vm-2", "VM Two", powerVmMask),
+          vmNode("vm-2", "VM Two", powerPermissions),
         ]),
       ]),
     ]
@@ -101,8 +93,8 @@ describe("collectFolderPowerTargets", () => {
   it("returns canPower false when any VM lacks direct powerVm permission", () => {
     const tree = [
       folderNode("folder-1", "Lab", [
-        vmNode("vm-1", "VM One", powerVmMask),
-        vmNode("vm-2", "VM Two", viewMask),
+        vmNode("vm-1", "VM One", powerPermissions),
+        vmNode("vm-2", "VM Two", viewPermissions),
       ]),
     ]
 
@@ -115,7 +107,7 @@ describe("collectFolderPowerTargets", () => {
   it("excludes template-only folders from targets", () => {
     const tree = [
       folderNode("folder-1", "Templates", [
-        vmNode("vm-tpl", "Template VM", powerVmMask, true),
+        vmNode("vm-tpl", "Template VM", powerPermissions, true),
       ]),
     ]
 
@@ -128,8 +120,8 @@ describe("collectFolderPowerTargets", () => {
   it("excludes templates but includes permitted VMs alongside them", () => {
     const tree = [
       folderNode("folder-1", "Mixed", [
-        vmNode("vm-tpl", "Template VM", powerVmMask, true),
-        vmNode("vm-1", "VM One", powerVmMask),
+        vmNode("vm-tpl", "Template VM", powerPermissions, true),
+        vmNode("vm-1", "VM One", powerPermissions),
       ]),
     ]
 
@@ -142,7 +134,7 @@ describe("collectFolderPowerTargets", () => {
 
   it("returns empty targets when folder id is missing or not a folder", () => {
     const tree = [
-      folderNode("folder-1", "Lab", [vmNode("vm-1", "VM One", powerVmMask)]),
+      folderNode("folder-1", "Lab", [vmNode("vm-1", "VM One", powerPermissions)]),
     ]
 
     expect(collectFolderPowerTargets(tree, "missing")).toEqual({
@@ -156,25 +148,25 @@ describe("collectFolderPowerTargets", () => {
   })
 
   it("summarizes permissions for nested, empty, mixed, template, and shared-VM folders", () => {
-    const sharedVm = vmNode("vm-shared", "Shared VM", powerVmMask)
+    const sharedVm = vmNode("vm-shared", "Shared VM", powerPermissions)
     const tree = [
       folderNode("folder-all", "All Powerable", [
-        vmNode("vm-1", "VM One", powerVmMask),
+        vmNode("vm-1", "VM One", powerPermissions),
         folderNode("folder-all-nested", "Nested", [
-          vmNode("vm-2", "VM Two", powerVmMask),
+          vmNode("vm-2", "VM Two", powerPermissions),
         ]),
       ]),
       folderNode("folder-mixed", "Mixed", [
-        vmNode("vm-3", "VM Three", powerVmMask),
-        vmNode("vm-4", "VM Four", viewMask),
+        vmNode("vm-3", "VM Three", powerPermissions),
+        vmNode("vm-4", "VM Four", viewPermissions),
       ]),
       folderNode("folder-empty", "Empty"),
       folderNode("folder-template", "Template Only", [
-        vmNode("vm-tpl", "Template VM", powerVmMask, true),
+        vmNode("vm-tpl", "Template VM", powerPermissions, true),
       ]),
       folderNode("folder-parent", "Parent", [
         folderNode("folder-parent-nested", "Nested child", [
-          vmNode("vm-5", "VM Five", powerVmMask),
+          vmNode("vm-5", "VM Five", powerPermissions),
         ]),
       ]),
       folderNode("folder-duplicate", "Duplicate VM ids", [

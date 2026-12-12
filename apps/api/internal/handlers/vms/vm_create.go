@@ -14,7 +14,6 @@ import (
 	"github.com/MaxwellCaron/kamino/internal/inventoryops"
 	"github.com/MaxwellCaron/kamino/internal/podnetwork"
 	"github.com/MaxwellCaron/kamino/internal/proxmox"
-	"github.com/MaxwellCaron/kamino/internal/proxmoxsync"
 	"github.com/MaxwellCaron/kamino/internal/vmidalloc"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -49,7 +48,6 @@ type vmCreateAuthz interface {
 
 type VMCreateHandler struct {
 	PX                    vmCreateProxmox
-	Importer              *proxmoxsync.InventoryImporter
 	Service               *inventory.Service
 	Authz                 vmCreateAuthz
 	Audit                 *audit.Service

@@ -9,7 +9,6 @@ import {
   ComputerIcon,
   Copy02Icon,
   FolderClosedIcon,
-  GitPullRequestIcon,
   UserGroupIcon,
   UserIcon,
 } from "@hugeicons/core-free-icons"
@@ -82,17 +81,6 @@ function buildStats(stats: AdminStats | null): Array<Stat> {
       value: stats ? String(stats.templates) : "—",
       detail: "Reusable VM images available for cloning and deployment.",
     },
-    {
-      icon: (
-        <HugeiconsIcon
-          icon={GitPullRequestIcon}
-          className="size-5 text-muted-foreground"
-        />
-      ),
-      label: "Requests",
-      value: stats ? String(stats.requests) : "—",
-      detail: "Total requests for VM power and snapshot operations.",
-    },
   ]
 }
 
@@ -106,12 +94,11 @@ export function AdminDashboardHeader({ stats }: { stats: AdminStats | null }) {
           Admin Dashboard
         </CardTitle>
         <CardDescription>
-          Platform statistics, requests management, principals overview, and
-          cluster health.
+          Platform statistics, principals overview, and cluster health.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-6">
-        <div className="grid grid-cols-2 grid-rows-3 gap-4 lg:grid-cols-3 lg:grid-rows-2 lg:gap-6 2xl:grid-cols-6 2xl:grid-rows-1">
+        <div className="grid grid-cols-2 grid-rows-3 gap-4 lg:grid-cols-3 lg:grid-rows-2 lg:gap-6 2xl:grid-cols-5 2xl:grid-rows-1">
           {statCards.map((stat) => {
             return (
               <div key={stat.label}>

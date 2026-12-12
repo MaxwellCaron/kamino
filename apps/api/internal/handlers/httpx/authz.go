@@ -20,11 +20,7 @@ type LiveSessionValidator interface {
 	ValidateLiveSession(ctx context.Context, sessionID, principalID uuid.UUID) error
 }
 
-type PermissionEnvelope struct {
-	AllowedMask authorization.Mask `json:"allowed_mask"`
-	DeniedMask  authorization.Mask `json:"denied_mask"`
-	RequestMask authorization.Mask `json:"request_mask"`
-}
+type PermissionEnvelope = []authorization.InventoryPermission
 
 type ManagementPermissionEnvelope struct {
 	Grants []authorization.ManagementPermission `json:"grants"`
@@ -56,11 +52,7 @@ func FreshAuthzContext(ctx context.Context) context.Context {
 }
 
 func ToPermissionEnvelope(value authorization.EffectivePermissions) PermissionEnvelope {
-	return PermissionEnvelope{
-		AllowedMask: value.AllowedMask,
-		DeniedMask:  value.DeniedMask,
-		RequestMask: value.RequestMask,
-	}
+	return value.Actions()
 }
 
 func ToManagementPermissionEnvelope(

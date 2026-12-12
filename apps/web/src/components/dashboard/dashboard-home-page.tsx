@@ -1,6 +1,4 @@
 import type { AuthUser } from "@/lib/auth/auth-types"
-import { ChangePasswordDialog } from "@/components/dashboard/change-password-dialog"
-import { DashboardActivityTableCard } from "@/components/dashboard/dashboard-requests-card"
 import { DashboardCurrentClonedPodCard } from "@/components/dashboard/dashboard-cloned-pod-card"
 import { DashboardFavoritesCard } from "@/components/dashboard/dashboard-favorites-card"
 import { DashboardProfileCard } from "@/components/dashboard/dashboard-profile-card"
@@ -9,21 +7,12 @@ import { DashboardRecentPodsCard } from "@/components/dashboard/dashboard-publis
 import { DashboardStatsGrid } from "@/components/dashboard/dashboard-stat-cards"
 import { InlineErrorAlert } from "@/components/feedback/inline-error-alert"
 import { PersonalPodCard } from "@/components/dashboard/personal-pod-card"
-import { RequestDetailDialog } from "@/components/requests/request-detail-dialog"
 import { getManagementRoleLabel } from "@/lib/auth/management-permissions"
 import { useDashboardHomeData } from "@/hooks/dashboard/use-dashboard-home-data"
 import { useScrollRestoreOnReady } from "@/hooks/scroll/use-scroll-restore-on-ready"
-import { useState } from "react"
 
 export function DashboardHomePage({ user }: { user: AuthUser }) {
-  const [settingsOpen, setSettingsOpen] = useState(false)
-  const [selectedRequestId, setSelectedRequestId] = useState<string | null>(
-    null
-  )
-  const dashboard = useDashboardHomeData(
-    selectedRequestId,
-    setSelectedRequestId
-  )
+  const dashboard = useDashboardHomeData()
 
   useScrollRestoreOnReady(!dashboard.isLoading)
 
@@ -46,11 +35,6 @@ export function DashboardHomePage({ user }: { user: AuthUser }) {
           className="xl:col-span-5"
           roleLabel={roleLabel}
           user={user}
-          onSettingsClick={
-            dashboard.canChangeOwnPassword
-              ? () => setSettingsOpen(true)
-              : undefined
-          }
         />
         {!dashboard.isPersonalPodLoading &&
         dashboard.personalPodStatus?.configured ? (
@@ -85,40 +69,7 @@ export function DashboardHomePage({ user }: { user: AuthUser }) {
             vmStatuses={dashboard.vmStatuses}
           />
         </div>
-
-        <DashboardActivityTableCard
-          className="xl:col-span-12"
-          columns={dashboard.activity.columns}
-          data={dashboard.activity.data}
-          error={dashboard.activity.error}
-        />
       </div>
-
-      <>
-        {settingsOpen && dashboard.canChangeOwnPassword ? (
-          <ChangePasswordDialog
-            open={settingsOpen}
-            onOpenChange={setSettingsOpen}
-          />
-        ) : null}
-        {selectedRequestId !== null && (
-          <RequestDetailDialog
-            canReview={false}
-            error={dashboard.requestDetailError}
-            isLoading={dashboard.isRequestDetailLoading}
-            onApprove={() => {}}
-            onDeny={() => {}}
-            onOpenChange={(open) => {
-              if (!open) {
-                setSelectedRequestId(null)
-              }
-            }}
-            open={true}
-            request={dashboard.requestDetail ?? null}
-            tree={dashboard.tree}
-          />
-        )}
-      </>
     </div>
   )
 }

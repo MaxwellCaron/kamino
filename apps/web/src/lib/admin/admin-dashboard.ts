@@ -1,6 +1,5 @@
 import type { ApiNode, ApiStorage } from "@/lib/vms/vm-types"
 import type { ApiPrincipal } from "@/lib/principals/principals-types"
-import type { ApiRequestSummary } from "@/lib/requests/request-types"
 import type { ApiTreeNode } from "@/lib/inventory/inventory-types"
 import type { ApiUsageHistoryPoint } from "./admin-metrics-api"
 
@@ -55,19 +54,6 @@ const decimalFormatter = new Intl.NumberFormat("en-US", {
 function formatDecimal(value: number) {
   if (!Number.isFinite(value)) return "0"
   return decimalFormatter.format(value)
-}
-
-function timestamp(value?: string | null) {
-  return value ? new Date(value).getTime() : 0
-}
-
-function requestTimestamp(request: ApiRequestSummary) {
-  return timestamp(
-    request.reviewed_at ??
-      request.executed_at ??
-      request.updated_at ??
-      request.created_at
-  )
 }
 
 export function formatPercent(value: number) {
@@ -295,24 +281,15 @@ export function getClusterCapacitySummary(
   }
 }
 
-export function getRecentRequests(
-  requests: Array<ApiRequestSummary>,
-  limit = 5,
-  predicate: (request: ApiRequestSummary) => boolean = () => true
-) {
-  return [...requests]
-    .filter(predicate)
-    .sort((left, right) => requestTimestamp(right) - requestTimestamp(left))
-    .slice(0, limit)
-}
-
-export function getRecentPrincipals(
+export function getDirectoryPreview(
   principals: Array<ApiPrincipal>,
   limit = 5
 ) {
   return principals
-    .toSorted(
-      (left, right) => timestamp(right.created_at) - timestamp(left.created_at)
+    .toSorted((left, right) =>
+      (left.name ?? left.external_id).localeCompare(
+        right.name ?? right.external_id
+      )
     )
     .slice(0, limit)
 }
@@ -323,7 +300,6 @@ export type AdminStats = {
   folders: number
   vms: number
   templates: number
-  requests: number
 }
 
 export function countInventoryStats(

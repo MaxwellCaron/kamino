@@ -14,6 +14,7 @@ import (
 	"github.com/MaxwellCaron/kamino/internal/handlers/httpx"
 	"github.com/MaxwellCaron/kamino/internal/inventory"
 	"github.com/MaxwellCaron/kamino/internal/inventoryops"
+	"github.com/MaxwellCaron/kamino/internal/nativeinventory"
 	"github.com/MaxwellCaron/kamino/internal/proxmox"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -44,6 +45,32 @@ func beginPodOperation(ctx context.Context, q *database.Queries, kind, scope str
 		return ctx, checkpointError(err)
 	}
 	return context.WithValue(ctx, podOperationKey{}, id), nil
+}
+
+// Record the external path before submission so an interrupted provider call can be reviewed
+// even if the pool was created before Kamino recorded its folder reference.
+func (h *PodsHandler) createOperationPool(ctx context.Context, parentID uuid.UUID, name string) (uuid.UUID, *httpx.RequestError) {
+	parent, err := h.Service.Native.Resolve(ctx, parentID)
+	if err != nil {
+		return uuid.Nil, inventoryRequestError(err)
+	}
+	path, err := nativeinventory.PoolPath(parent, name)
+	if err != nil {
+		return uuid.Nil, inventoryRequestError(err)
+	}
+	q := database.New(h.DB)
+	op := podOperationID(ctx)
+	if _, err := q.RecordPodPoolIntent(ctx, database.RecordPodPoolIntentParams{ID: op, TargetPool: path}); err != nil {
+		return uuid.Nil, checkpointError(err)
+	}
+	id, err := h.Service.CreateFolder(ctx, parentID, name)
+	if err != nil {
+		return uuid.Nil, inventoryRequestError(err)
+	}
+	if err := q.SetPodOperationFolder(ctx, database.SetPodOperationFolderParams{ID: op, FolderID: &id}); err != nil {
+		return uuid.Nil, checkpointError(err)
+	}
+	return id, nil
 }
 
 // Successful commands clear the journal at their commit point. Any row left by an

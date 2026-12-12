@@ -66,7 +66,12 @@ func (h *PodsHandler) ListCatalog(c *gin.Context) {
 			}
 		}
 	} else {
-		rows, err := q.ListVisiblePublishedPodsForPrincipal(c.Request.Context(), principalID)
+		ids, reqErr := h.podSubjects(c.Request.Context(), principalID)
+		if reqErr != nil {
+			httpx.WriteRequestError(c, reqErr)
+			return
+		}
+		rows, err := q.ListVisiblePublishedPodsForPrincipal(c.Request.Context(), ids)
 		if err != nil {
 			httpx.WriteLoggedError(c, http.StatusInternalServerError, "failed to load pod catalog", "list visible published pod catalog", err)
 			return
@@ -90,54 +95,13 @@ func (h *PodsHandler) GetCatalogPod(c *gin.Context) {
 		return
 	}
 
-	slug := strings.TrimSpace(c.Param("slug"))
-	if slug == "" {
-		httpx.WriteInvalidRequest(c, "invalid slug")
+	base, reqErr := h.visibleCatalogPodBySlug(c.Request.Context(), principalID, c.Param("slug"))
+	if reqErr != nil {
+		httpx.WriteRequestError(c, reqErr)
 		return
 	}
-
 	q := database.New(h.DB)
-	isProtected, err := h.Authz.HasProtectedAccess(c.Request.Context(), principalID)
-	if err != nil {
-		httpx.WriteLoggedError(c, http.StatusInternalServerError, "authorization failed", "authorize published pod catalog item", err)
-		return
-	}
-
-	var bases []publishedPodBase
-	if isProtected {
-		rows, err := q.ListPublishedPods(c.Request.Context())
-		if err != nil {
-			httpx.WriteLoggedError(c, http.StatusInternalServerError, "failed to load pod", "list protected published pods for slug", err)
-			return
-		}
-		for _, row := range listPublishedRowsToBase(rows) {
-			if row.Slug == slug && row.Status == database.PublishedPodStatusListed {
-				bases = []publishedPodBase{row}
-				break
-			}
-		}
-	} else {
-		row, err := q.GetVisiblePublishedPodBySlug(c.Request.Context(), database.GetVisiblePublishedPodBySlugParams{
-			Slug:        slug,
-			PrincipalID: principalID,
-		})
-		if errors.Is(err, pgx.ErrNoRows) {
-			c.JSON(http.StatusNotFound, gin.H{"error": "pod not found"})
-			return
-		}
-		if err != nil {
-			httpx.WriteLoggedError(c, http.StatusInternalServerError, "failed to load pod", "get visible published pod by slug", err)
-			return
-		}
-		bases = []publishedPodBase{visiblePublishedSlugRowToBase(row)}
-	}
-
-	if len(bases) == 0 {
-		c.JSON(http.StatusNotFound, gin.H{"error": "pod not found"})
-		return
-	}
-
-	pod, err := h.hydrateCatalogDetail(c.Request.Context(), q, bases[0])
+	pod, err := h.hydrateCatalogDetail(c.Request.Context(), q, base)
 	if err != nil {
 		httpx.WriteLoggedError(c, http.StatusInternalServerError, "failed to load pod details", "hydrate visible published pod by slug", err)
 		return

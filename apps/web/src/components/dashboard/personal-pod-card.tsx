@@ -13,7 +13,6 @@ import {
 import {
   createPersonalPod,
   personalPodQueryOptions,
-  requestPersonalPod,
 } from "@/lib/pods/personal-pod-api"
 import { Button } from "@workspace/ui/components/button"
 import type { ConfirmConfig } from "@/lib/confirm-dialog"
@@ -23,7 +22,6 @@ import { KaminoGrainient } from "@/components/app-shell/grainient-background"
 import type { PersonalPodStatus } from "@/lib/pods/personal-pod-api"
 import { cn } from "@workspace/ui/lib/utils"
 import { inventoryTreeQueryOptions } from "@/lib/inventory/inventory-api"
-import { requesterRequestSummariesQueryOptions } from "@/lib/requests/requests-api"
 import { showSingleMutationToast } from "@/components/feedback/mutation-progress-toast"
 import { useQueryClient } from "@tanstack/react-query"
 import { useRouter } from "@tanstack/react-router"
@@ -45,13 +43,11 @@ export function PersonalPodCard({
   const queryClient = useQueryClient()
   const [confirmConfig, setConfirmConfig] = useState<ConfirmConfig | null>(null)
 
-  if (!status.configured) {
+  if (!status.configured || (!status.personal_pod && !status.can_create)) {
     return null
   }
 
   const existingPersonalPod = status.personal_pod
-  const isPending = status.pending_request_id !== null
-  const canCreate = status.can_create
 
   const cardMeta = existingPersonalPod
     ? {
@@ -75,106 +71,50 @@ export function PersonalPodCard({
           </Button>
         ),
       }
-    : isPending
-      ? {
-          description: PERSONAL_POD_DESCRIPTION,
-          action: (
-            <Button disabled>
-              Requested
-              <HugeiconsIcon icon={ArrowUpRightIcon} data-icon="inline-end" />
-            </Button>
-          ),
-        }
-      : canCreate
-        ? {
-            description: PERSONAL_POD_DESCRIPTION,
-            action: (
-              <Button
-                type="button"
-                onClick={() =>
-                  setConfirmConfig({
-                    title: "Create Personal Pod",
-                    description: PERSONAL_POD_DESCRIPTION,
-                    actionLabel: "Create",
-                    onConfirm: () => {
-                      showSingleMutationToast({
-                        title: "Creating Personal Pod",
-                        name: username ?? "Personal Pod",
-                        promise: async () => {
-                          const result = await createPersonalPod()
-                          await Promise.all([
-                            queryClient.invalidateQueries({
-                              queryKey: personalPodQueryOptions.queryKey,
-                            }),
-                            queryClient.refetchQueries({
-                              queryKey: inventoryTreeQueryOptions.queryKey,
-                              type: "all",
-                            }),
-                          ])
-                          router.navigate({
-                            to: "/inventory/items/$itemId",
-                            params: { itemId: result.folder_id },
-                          })
-                          return result
-                        },
-                        successDescription: "Created",
+    : {
+        description: PERSONAL_POD_DESCRIPTION,
+        action: (
+          <Button
+            type="button"
+            onClick={() =>
+              setConfirmConfig({
+                title: "Create Personal Pod",
+                description: PERSONAL_POD_DESCRIPTION,
+                actionLabel: "Create",
+                onConfirm: () => {
+                  showSingleMutationToast({
+                    title: "Creating Personal Pod",
+                    name: username ?? "Personal Pod",
+                    promise: async () => {
+                      const result = await createPersonalPod()
+                      await Promise.all([
+                        queryClient.invalidateQueries({
+                          queryKey: personalPodQueryOptions.queryKey,
+                        }),
+                        queryClient.refetchQueries({
+                          queryKey: inventoryTreeQueryOptions.queryKey,
+                          type: "all",
+                        }),
+                      ])
+                      router.navigate({
+                        to: "/inventory/items/$itemId",
+                        params: { itemId: result.folder_id },
                       })
+                      return result
                     },
+                    successDescription: "Created",
                   })
-                }
-              >
-                <HugeiconsIcon icon={PlusSignIcon} data-icon="inline-start" />
-                Create
-              </Button>
-            ),
-          }
-        : {
-            description: PERSONAL_POD_DESCRIPTION,
-            action: (
-              <Button
-                type="button"
-                onClick={() =>
-                  setConfirmConfig({
-                    title: "Request Personal Pod",
-                    description: "Submit a request for a personal folder.",
-                    actionLabel: "Request",
-                    onConfirm: () => {
-                      showSingleMutationToast({
-                        title: "Requesting Personal Pod",
-                        name: username ?? "Personal Pod",
-                        promise: async () => {
-                          const result = await requestPersonalPod()
-                          await Promise.all([
-                            queryClient.invalidateQueries({
-                              queryKey: personalPodQueryOptions.queryKey,
-                            }),
-                            queryClient.invalidateQueries({
-                              queryKey:
-                                requesterRequestSummariesQueryOptions("pending")
-                                  .queryKey,
-                            }),
-                          ])
-                          return result
-                        },
-                        successDescription: "Requested",
-                      })
-                    },
-                  })
-                }
-              >
-                <HugeiconsIcon icon={PlusSignIcon} data-icon="inline-start" />
-                Request
-              </Button>
-            ),
-          }
-
+                },
+              })
+            }
+          >
+            <HugeiconsIcon icon={PlusSignIcon} data-icon="inline-start" />
+            Create
+          </Button>
+        ),
+      }
   return (
     <>
-      {isPending ? (
-        <span className="sr-only" role="status" aria-live="polite">
-          Personal pod request pending
-        </span>
-      ) : null}
       <Card className={cn(className)}>
         <CardHeader className="flex flex-row items-center gap-4">
           <div className="relative size-18 shrink-0 overflow-hidden rounded-3xl">

@@ -19,7 +19,6 @@ import (
 
 var (
 	errVMMigrationActionInProgress = errors.New("another action is already in progress for this VM")
-	errVMMigrationInventorySync    = errors.New("inventory sync failed")
 	errVMMigrationSameNode         = errors.New("VM is already on target node")
 	errVMMigrationUnsupported      = errors.New("not supported for containers")
 )
@@ -33,8 +32,6 @@ func migrationErrorMessage(err error) string {
 	switch {
 	case errors.Is(err, errVMMigrationActionInProgress):
 		return errVMMigrationActionInProgress.Error()
-	case errors.Is(err, errVMMigrationInventorySync):
-		return errVMMigrationInventorySync.Error()
 	case errors.Is(err, errVMMigrationSameNode):
 		return errVMMigrationSameNode.Error()
 	case errors.Is(err, errVMMigrationUnsupported):
@@ -74,7 +71,7 @@ func (h *VMHandler) MigrateVMs(c *gin.Context) {
 		c,
 		principalID,
 		itemIDs,
-		authorization.CreateVM,
+		authorization.MigrateVM,
 		true,
 	)
 
@@ -112,9 +109,7 @@ func (h *VMHandler) MigrateVMs(c *gin.Context) {
 					if err := h.PX.MigrateVM(ctx, target.GuestType, target.Node, target.VMID, req.Target); err != nil {
 						return err
 					}
-					if err := h.Importer.RefreshVM(ctx, target.ItemID); err != nil {
-						return fmt.Errorf("%w: %v", errVMMigrationInventorySync, err)
-					}
+					h.Service.NotifyInventoryChanged(ctx, target.ItemID)
 					return nil
 				},
 			)

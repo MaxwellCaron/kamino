@@ -2,6 +2,7 @@ package vmstatus
 
 import (
 	"context"
+	"errors"
 	"log"
 	"sync"
 	"time"
@@ -54,7 +55,7 @@ func NewNotifier(px *proxmox.Client) *Notifier {
 }
 
 func (n *Notifier) Start(ctx context.Context) {
-	if err := n.RefreshNow(ctx); err != nil && ctx.Err() == nil {
+	if err := n.refreshNow(ctx); err != nil && ctx.Err() == nil {
 		log.Printf("vm status notifier initial poll failed: %v", err)
 	}
 
@@ -66,14 +67,14 @@ func (n *Notifier) Start(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if err := n.RefreshNow(ctx); err != nil && ctx.Err() == nil {
+			if err := n.refreshNow(ctx); err != nil && ctx.Err() == nil {
 				log.Printf("vm status notifier poll failed: %v", err)
 			}
 		}
 	}
 }
 
-func (n *Notifier) RefreshNow(ctx context.Context) error {
+func (n *Notifier) refreshNow(ctx context.Context) error {
 	result := n.refreshGroup.DoChan("refresh", func() (any, error) {
 		pollCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), refreshPollTimeout)
 		defer cancel()
@@ -128,16 +129,21 @@ func (n *Notifier) refreshUntil(
 	ctx context.Context,
 	matches func(statuses map[int]string) bool,
 ) error {
-	if matches(n.Current()) {
-		return nil
-	}
-
 	ticker := time.NewTicker(catchUpPollInterval)
 	defer ticker.Stop()
-
 	for {
-		if err := n.RefreshNow(ctx); err == nil && matches(n.Current()) {
-			return nil
+		// A caller's ticket can see a subset of the cluster. Its observations must stay out of the shared stream.
+		vms, err := n.px.GetVMs(ctx)
+		if err == nil {
+			statuses := make(map[int]string, len(vms))
+			for _, vm := range vms {
+				statuses[vm.VMID] = vm.Status
+			}
+			if matches(statuses) {
+				return nil
+			}
+		} else if errors.Is(err, proxmox.ErrCredentialsRequired) || errors.Is(err, proxmox.ErrInvalidCredentials) {
+			return err
 		}
 
 		select {
@@ -167,19 +173,7 @@ func (n *Notifier) pollAndBroadcast(ctx context.Context) error {
 	nextResources := make(map[int]VMResources, len(vms))
 	for _, vm := range vms {
 		next[vm.VMID] = vm.Status
-		nextResources[vm.VMID] = VMResources{
-			CPU:       vm.CPU,
-			MaxCPU:    vm.MaxCPU,
-			Mem:       vm.Mem,
-			MaxMem:    vm.MaxMem,
-			Disk:      vm.Disk,
-			MaxDisk:   vm.MaxDisk,
-			NetIn:     vm.NetIn,
-			NetOut:    vm.NetOut,
-			DiskRead:  vm.DiskRead,
-			DiskWrite: vm.DiskWrite,
-			Uptime:    vm.Uptime,
-		}
+		nextResources[vm.VMID] = FromGuest(vm)
 	}
 
 	n.mu.Lock()
@@ -225,3 +219,19 @@ func statusesEqual(left, right map[int]string) bool {
 }
 
 func (n *Notifier) Subscribe() (<-chan Event, func()) { return n.updates.Subscribe() }
+
+func FromGuest(vm proxmox.VM) VMResources {
+	return VMResources{
+		CPU:       vm.CPU,
+		MaxCPU:    vm.MaxCPU,
+		Mem:       vm.Mem,
+		MaxMem:    vm.MaxMem,
+		Disk:      vm.Disk,
+		MaxDisk:   vm.MaxDisk,
+		NetIn:     vm.NetIn,
+		NetOut:    vm.NetOut,
+		DiskRead:  vm.DiskRead,
+		DiskWrite: vm.DiskWrite,
+		Uptime:    vm.Uptime,
+	}
+}

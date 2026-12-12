@@ -29,7 +29,7 @@ func BuildTree(
 			DirectVMLimit:    row.DirectVmLimit,
 			EffectiveVMLimit: positiveInt32Ptr(row.EffectiveVmLimit),
 			VMCount:          folderCountPtr(row.Kind, row.VmCount),
-			Permissions:      inventoryPermissionEnvelope(row.Kind, row.AllowedMask, row.DeniedMask),
+			Permissions:      inventoryPermissionEnvelope(row.AllowedMask, row.DeniedMask),
 		}
 
 		if row.Node != nil {
@@ -84,7 +84,7 @@ func BuildInventoryItem(row database.GetInventoryItemWithPermissionsRow) Invento
 		DirectVMLimit:      row.DirectVmLimit,
 		EffectiveVMLimit:   positiveInt32Ptr(row.EffectiveVmLimit),
 		VMCount:            folderCountPtr(row.Kind, row.VmCount),
-		Permissions:        inventoryPermissionEnvelope(row.Kind, row.AllowedMask, row.DeniedMask),
+		Permissions:        inventoryPermissionEnvelope(row.AllowedMask, row.DeniedMask),
 	}
 
 	if row.Node != nil {
@@ -144,22 +144,10 @@ func toVMDetail(node *string, vmid *int32, guestType *string, isTemplate *bool, 
 }
 
 func inventoryPermissionEnvelope(
-	kind database.InventoryItemKind,
 	allowedMask int64,
 	deniedMask int64,
 ) httpx.PermissionEnvelope {
-	targetKind := authorization.InventoryPermissionTargetKindVM
-	if kind == database.InventoryItemKindFolder {
-		targetKind = authorization.InventoryPermissionTargetKindFolder
-	}
-
-	return httpx.ToPermissionEnvelope(
-		authorization.EffectivePermissionsForTargetKind(
-			targetKind,
-			authorization.Mask(allowedMask),
-			authorization.Mask(deniedMask),
-		),
-	)
+	return httpx.ToPermissionEnvelope(authorization.EffectivePermissions{AllowedMask: authorization.Mask(allowedMask), DeniedMask: authorization.Mask(deniedMask)})
 }
 
 func WriteInventoryError(c *gin.Context, err error) {

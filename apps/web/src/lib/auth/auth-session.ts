@@ -1,4 +1,5 @@
 import type { AuthSession } from "@/lib/auth/auth-types"
+import { SecondFactorRequired } from "@/lib/auth/second-factor"
 import { apiUrl } from "@/lib/api/api-url"
 import { z } from "zod"
 
@@ -9,6 +10,7 @@ const REFRESH_COLLISION_RETRY_DELAY_MS = 300
 const loginRequestSchema = z.object({
   username: z.string().trim(),
   password: z.string(),
+  challenge: z.string().optional(),
 })
 
 let currentSession: AuthSession | null = null
@@ -18,6 +20,15 @@ let refreshTimer: number | null = null
 let authFailure: AuthenticationError | null = null
 let authGeneration = 0
 let logoutPromise: Promise<void> | null = null
+
+const sessionChanges =
+  typeof window !== "undefined" && typeof window.BroadcastChannel === "function"
+    ? new BroadcastChannel("kamino-auth")
+    : null
+if (sessionChanges) {
+  // Cookies are shared across tabs. Remount the app to discard the previous user's cached data.
+  sessionChanges.onmessage = () => window.location.reload()
+}
 
 export class AuthenticationError extends Error {}
 
@@ -198,6 +209,7 @@ export async function ensureAuth(): Promise<AuthSession> {
 export async function login(params: {
   username: string
   password: string
+  challenge?: string
 }): Promise<AuthSession> {
   const payload = loginRequestSchema.parse(params)
   const res = await fetch(apiUrl("/api/v1/auth/login"), {
@@ -205,12 +217,19 @@ export async function login(params: {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   })
+  if (res.status === 202) {
+    const challenge = await res.json()
+    throw new SecondFactorRequired(challenge.username, challenge.challenge)
+  }
   if (!res.ok) {
     const body = await res.json().catch(() => ({}))
     throw new Error(body.error ?? "Login failed")
   }
 
-  return applyAuthSession(await res.json())
+  const session = await res.json()
+  clearAuthState()
+  sessionChanges?.postMessage("signed-in")
+  return applyAuthSession(session)
 }
 
 export async function logout(): Promise<void> {
@@ -231,28 +250,11 @@ export async function logout(): Promise<void> {
 
   try {
     await pendingLogout
+    sessionChanges?.postMessage("signed-out")
   } finally {
     clearAuthState()
     if (logoutPromise === pendingLogout) logoutPromise = null
   }
-}
-
-export async function changeOwnPassword(params: {
-  current_password: string
-  new_password: string
-}): Promise<void> {
-  const res = await apiFetch("/api/v1/principals/self/password", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(params),
-  })
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({}))
-    throw new Error(body.error ?? `Failed to change password: ${res.status}`)
-  }
-
-  clearAuthState()
-  redirectToLogin()
 }
 
 function wait(ms: number) {

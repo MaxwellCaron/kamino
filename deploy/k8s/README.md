@@ -1,23 +1,14 @@
 # Kamino on Argo CD and k3s
 
 This deployment uses an Istio ingress gateway and public GHCR images. The API
-connects directly to PostgreSQL, Proxmox, and AD; no Istio egress resources,
+connects directly to PostgreSQL and Proxmox; no Istio egress resources,
 sidecar injection, or image pull secrets are required.
 
 Both the production (`kamino`) and development (`kamino-dev`) environments share
 the same Kustomize base and Dockerfile targets. They differ only in namespace,
 hostname, image repositories, and the independently configured cluster secrets.
 
-The shared base also installs two mandatory Kubernetes CronJobs that run every
-30 minutes. `kamino-principal-sync` performs the same full provider-to-database
-sync as the administrator-triggered principal sync. `kamino-proxmox-sync`
-performs the same Sync All operation as the Proxmox Sync admin page, applying
-observed resource changes and checking guest identity before updating inventory.
-Confirmed missing guests with local dependencies are retained for review. Both use the API image and the environment's
-existing `kamino-config` ConfigMap and `kamino-secrets` Secret. They run
-regardless of `PRINCIPAL_INITIAL_SYNC_ENABLED` and
-`PROXMOX_INITIAL_SYNC_ENABLED`; those settings only control the additional
-syncs performed when the API starts.
+Kamino reads the signed-in user’s Proxmox inventory and realm directory on demand.
 
 ## Common prerequisites
 
@@ -44,7 +35,7 @@ API access from other cluster pods is blocked by default. This pairs with
 gateway's measured source range, and the policy stops other pods from
 reaching the API to forge them. The API requires only normal pod egress. If
 the namespace later receives a default-deny egress NetworkPolicy, explicitly
-allow cluster DNS, PostgreSQL, Proxmox, and AD.
+allow cluster DNS, PostgreSQL and Proxmox.
 
 ## Production deployment
 
@@ -140,12 +131,7 @@ kubectl -n kamino create secret generic kamino-secrets \
 `deploy/k8s/kamino-secrets.env` is ignored by Git. Keep it local to the
 installation and do not force-add it.
 
-Authentication is always configured for the API; `PRINCIPAL_PROVIDER` selects
-how. `PRINCIPAL_PROVIDER=active_directory` requires the LDAP settings below.
-`PRINCIPAL_PROVIDER=proxmox` authenticates through the configured Proxmox
-provider and must not be combined with LDAP settings. Omitting required
-settings for the selected provider is a startup configuration error, not an
-unauthenticated operating mode.
+Kamino signs users in through the Proxmox ticket API. Configure native and AD realms in Proxmox. Set `PROXMOX_AUTH_REALM` for bare usernames and `PRINCIPAL_BOOTSTRAP_ADMIN_GROUP` to the Proxmox group that administers Kamino settings. When using WebAuthn, configure the relying party and origin in Proxmox to match the Kamino login site.
 
 The Gateway references the certificate through Istio SDS (`credentialName`),
 which requires the Secret to live in the same namespace as the ingress
@@ -166,7 +152,7 @@ Both local TLS files are ignored by Git. The certificate is public material,
 but keeping the pair together reduces the chance of committing the private key.
 
 For internal certificate authorities, ensure the API image trusts the CA. Keep
-`PROXMOX_INSECURE` and `LDAP_INSECURE` set to `false` in production.
+`PROXMOX_INSECURE` set to `false` in production.
 
 ### Deploy
 
@@ -241,20 +227,7 @@ psql "$DEV_DATABASE_URL" -v ON_ERROR_STOP=1 \
 
 ### 5. Create development cluster secrets
 
-> **Isolation warning**: `PROXMOX_INITIAL_SYNC_ENABLED=false` disables only the
-> startup Proxmox importer. It does not disable authenticated API operations,
-> status reads, or later operator-triggered actions against the configured
-> Proxmox cluster — the development API can still mutate whatever Proxmox
-> cluster it points at. Development **must** use:
->
-> - A **separate Postgres database** with the schema initialized independently.
-> - A **non-production Proxmox cluster or scope** and a dedicated token,
->   regardless of the `PROXMOX_INITIAL_SYNC_ENABLED` setting.
-> - A **distinct `JWT_SECRET`** so development sessions cannot be replayed
->   against production.
-> - Test identities and credentials for the configured `PRINCIPAL_PROVIDER` —
->   test AD OUs and service credentials for `active_directory`, or a dedicated
->   Proxmox realm/token for `proxmox`.
+Use a development Proxmox cluster or scope with its own background token and test realm accounts. Initialize a separate PostgreSQL database and give the development API a distinct `JWT_SECRET`.
 
 ```bash
 kubectl create namespace kamino-dev \
@@ -264,7 +237,7 @@ cp deploy/k8s/kamino-secrets.env.example deploy/k8s/kamino-dev-secrets.env
 chmod 600 deploy/k8s/kamino-dev-secrets.env
 
 # Edit deploy/k8s/kamino-dev-secrets.env — fill in all development values.
-# Use isolated database, Proxmox, JWT, and LDAP credentials (not production values).
+# Use isolated database, Proxmox, and JWT credentials.
 
 kubectl -n kamino-dev create secret generic kamino-secrets \
   --from-env-file=deploy/k8s/kamino-dev-secrets.env \

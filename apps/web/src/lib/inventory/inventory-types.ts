@@ -1,3 +1,5 @@
+import type { InventoryPermissionKey } from "./inventory-permissions"
+
 export type ApiTreeNodeVM = {
   node: string
   vmid: number
@@ -19,11 +21,7 @@ export type ApiInventoryVmAddress = {
   device: string
 }
 
-export type ApiTreeNodePermissions = {
-  allowed_mask: number
-  denied_mask: number
-  request_mask: number
-}
+export type ApiTreeNodePermissions = ReadonlyArray<InventoryPermissionKey>
 
 export type ApiTreeNode = {
   id: string
@@ -67,35 +65,6 @@ export type ApiVmMutationResult = {
   item: ApiInventoryItem
 }
 
-export type ApiInventoryAclEntry = {
-  id: string
-  principal_id: string
-  principal_type: "user" | "group"
-  principal_external_id: string
-  principal_name: string | null
-  effect: "allow" | "deny"
-  permissions: number
-  immutable: boolean
-}
-
-export type ApiInheritedInventoryAclEntry = {
-  id: string
-  source_item_id: string
-  source_item_name: string
-  principal_id: string
-  principal_type: "user" | "group"
-  principal_external_id: string
-  principal_name: string | null
-  effect: "allow" | "deny"
-  permissions: number
-  immutable: boolean
-}
-
-export type ApiInventoryAcl = {
-  entries: Array<ApiInventoryAclEntry>
-  inherited_entries: Array<ApiInheritedInventoryAclEntry>
-}
-
 export type InventoryPermissionsDialogProps = {
   itemId: string
   itemKind: ApiTreeNode["kind"]
@@ -105,51 +74,10 @@ export type InventoryPermissionsDialogProps = {
   open: boolean
 }
 
-export type PermissionState = "allow" | "deny" | "inherit"
 
 export type PrincipalOption = {
   description: string
   id: string
   label: string
   type: "group" | "user"
-}
-
-export type DraftScope = {
-  allowMask: number
-  denyMask: number
-}
-
-export type DraftPrincipal = {
-  immutable?: boolean
-  principalExternalId?: string
-  principalId: string
-  principalName?: string | null
-  principalType?: "group" | "user"
-  self: DraftScope
-}
-
-export type DraftAcl = {
-  principals: Array<DraftPrincipal>
-}
-
-export type InheritedPrincipal = {
-  immutable?: boolean
-  principalExternalId?: string
-  principalId: string
-  principalName?: string | null
-  principalType?: "group" | "user"
-  sourceItemNames: Array<string>
-}
-
-export type PrincipalListSectionKey =
-  "inherited-groups" | "inherited-users" | "groups" | "users"
-
-export type PrincipalListItem = {
-  principalId: string
-  principalType: "group" | "user" | undefined
-  label: string
-  hasDraftEntry: boolean
-  hasInheritedPermissions: boolean
-  immutable: boolean
-  section: PrincipalListSectionKey
 }

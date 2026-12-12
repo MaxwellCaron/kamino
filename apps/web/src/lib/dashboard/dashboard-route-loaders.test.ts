@@ -6,22 +6,14 @@ import { vmStatusQueryOptions } from "@/lib/vms/vm-api"
 
 const {
   mockInventoryTreeQueryFn,
-  mockPrincipalProviderQueryFn,
   mockPersonalPodQueryFn,
-  mockPendingSummariesQueryFn,
-  mockPendingCountQueryFn,
-  mockHistorySummariesQueryFn,
   mockPodCatalogQueryFn,
   mockQuestionActivityQueryFn,
   mockCloneSummariesQueryFn,
   mockVmStatusQueryFn,
 } = vi.hoisted(() => ({
   mockInventoryTreeQueryFn: vi.fn(),
-  mockPrincipalProviderQueryFn: vi.fn(),
   mockPersonalPodQueryFn: vi.fn(),
-  mockPendingSummariesQueryFn: vi.fn(),
-  mockPendingCountQueryFn: vi.fn(),
-  mockHistorySummariesQueryFn: vi.fn(),
   mockPodCatalogQueryFn: vi.fn(),
   mockQuestionActivityQueryFn: vi.fn(),
   mockCloneSummariesQueryFn: vi.fn(),
@@ -35,32 +27,11 @@ vi.mock("@/lib/inventory/inventory-api", () => ({
   },
 }))
 
-vi.mock("@/lib/principals/principals-api", () => ({
-  principalProviderQueryOptions: {
-    queryKey: ["principals", "provider"],
-    queryFn: mockPrincipalProviderQueryFn,
-  },
-}))
-
 vi.mock("@/lib/pods/personal-pod-api", () => ({
   personalPodQueryOptions: {
     queryKey: ["pods", "personal"],
     queryFn: mockPersonalPodQueryFn,
   },
-}))
-
-vi.mock("@/lib/requests/requests-api", () => ({
-  requesterRequestSummariesQueryOptions: (scope: string) => ({
-    queryKey: ["requests", "requester", scope],
-    queryFn:
-      scope === "pending"
-        ? mockPendingSummariesQueryFn
-        : mockHistorySummariesQueryFn,
-  }),
-  requesterRequestSummaryCountQueryOptions: () => ({
-    queryKey: ["requests", "requester", "pending", "count"],
-    queryFn: mockPendingCountQueryFn,
-  }),
 }))
 
 vi.mock("@/lib/pods/publish-pod-api", () => ({
@@ -90,11 +61,7 @@ vi.mock("@/lib/vms/vm-api", () => ({
 
 function resetMocks() {
   mockInventoryTreeQueryFn.mockReset()
-  mockPrincipalProviderQueryFn.mockReset()
   mockPersonalPodQueryFn.mockReset()
-  mockPendingSummariesQueryFn.mockReset()
-  mockPendingCountQueryFn.mockReset()
-  mockHistorySummariesQueryFn.mockReset()
   mockPodCatalogQueryFn.mockReset()
   mockQuestionActivityQueryFn.mockReset()
   mockCloneSummariesQueryFn.mockReset()
@@ -103,13 +70,7 @@ function resetMocks() {
 
 function resolveUserDashboardDefaults() {
   mockInventoryTreeQueryFn.mockResolvedValue([])
-  mockPrincipalProviderQueryFn.mockResolvedValue({
-    can_change_own_password: true,
-  })
   mockPersonalPodQueryFn.mockResolvedValue({ configured: false })
-  mockPendingSummariesQueryFn.mockResolvedValue([])
-  mockPendingCountQueryFn.mockResolvedValue(0)
-  mockHistorySummariesQueryFn.mockResolvedValue([])
   mockPodCatalogQueryFn.mockResolvedValue([])
   mockQuestionActivityQueryFn.mockResolvedValue([])
   mockCloneSummariesQueryFn.mockResolvedValue([])

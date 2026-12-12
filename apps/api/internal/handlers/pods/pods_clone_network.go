@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"time"
 
@@ -259,12 +258,6 @@ func (h *PodsHandler) configurePodRouterCloudInit(
 			UserMessage: "router did not reach running state",
 			Operation:   "wait for cloned router runtime running",
 			Err:         err,
-		}
-	}
-
-	if h.Notifier != nil {
-		if err := h.Notifier.RefreshNow(ctx); err != nil {
-			log.Printf("clone router: status refresh after router start failed: %v", err)
 		}
 	}
 

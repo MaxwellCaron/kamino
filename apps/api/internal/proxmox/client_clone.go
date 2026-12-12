@@ -14,7 +14,11 @@ func (c *Client) CloneVM(
 	full bool,
 	target string,
 ) error {
-	task, err := c.StartCloneVM(ctx, node, vmid, newid, name, full, target)
+	return c.CloneVMInPool(ctx, node, vmid, newid, name, full, target, "")
+}
+
+func (c *Client) CloneVMInPool(ctx context.Context, node string, vmid, newid int, name string, full bool, target, pool string) error {
+	task, err := c.StartCloneVMInPool(ctx, node, vmid, newid, name, full, target, pool)
 	if err != nil {
 		return err
 	}
@@ -35,6 +39,10 @@ func (c *Client) StartCloneVM(
 	full bool,
 	target string,
 ) (Task, error) {
+	return c.StartCloneVMInPool(ctx, node, vmid, newid, name, full, target, "")
+}
+
+func (c *Client) StartCloneVMInPool(ctx context.Context, node string, vmid, newid int, name string, full bool, target, pool string) (Task, error) {
 	if err := c.requireAllowedNode(node); err != nil {
 		return Task{}, err
 	}
@@ -42,6 +50,9 @@ func (c *Client) StartCloneVM(
 	form := map[string]string{
 		"newid": fmt.Sprintf("%d", newid),
 		"name":  name,
+	}
+	if pool != "" {
+		form["pool"] = pool
 	}
 	if full {
 		form["full"] = "1"

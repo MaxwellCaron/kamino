@@ -43,9 +43,10 @@ func NewSessionManager(db *pgxpool.Pool) *SessionManager {
 }
 
 type Session struct {
-	ID          uuid.UUID
-	PrincipalID uuid.UUID
-	ExpiresAt   time.Time
+	ID             uuid.UUID
+	PrincipalID    uuid.UUID
+	ExpiresAt      time.Time
+	ProviderTicket []byte
 }
 
 func (m *SessionManager) CreateSession(
@@ -53,6 +54,7 @@ func (m *SessionManager) CreateSession(
 	principalID uuid.UUID,
 	userAgent string,
 	ipAddress string,
+	providerTicket []byte,
 ) (rawToken string, session Session, err error) {
 	rawToken, tokenHash, err := generateOpaqueToken()
 	if err != nil {
@@ -68,13 +70,14 @@ func (m *SessionManager) CreateSession(
 
 	q := database.New(m.store)
 	created, err := q.CreateAuthSession(ctx, database.CreateAuthSessionParams{
-		ID:          session.ID,
-		PrincipalID: session.PrincipalID,
-		TokenHash:   tokenHash,
-		FamilyID:    session.ID,
-		UserAgent:   optionalText(userAgent),
-		IpAddress:   optionalText(ipAddress),
-		ExpiresAt:   timestamptz(session.ExpiresAt),
+		ID:             session.ID,
+		PrincipalID:    session.PrincipalID,
+		TokenHash:      tokenHash,
+		FamilyID:       session.ID,
+		ProviderTicket: providerTicket,
+		UserAgent:      optionalText(userAgent),
+		IpAddress:      optionalText(ipAddress),
+		ExpiresAt:      timestamptz(session.ExpiresAt),
 	})
 	if err != nil {
 		return "", Session{}, fmt.Errorf("create auth session: %w", err)
@@ -145,9 +148,10 @@ func (m *SessionManager) RefreshSession(
 			return "", Session{}, fmt.Errorf("commit auth session touch: %w", err)
 		}
 		return rawToken, Session{
-			ID:          current.ID,
-			PrincipalID: current.PrincipalID,
-			ExpiresAt:   current.ExpiresAt.Time,
+			ID:             current.ID,
+			PrincipalID:    current.PrincipalID,
+			ExpiresAt:      current.ExpiresAt.Time,
+			ProviderTicket: current.ProviderTicket,
 		}, nil
 	}
 
@@ -157,19 +161,21 @@ func (m *SessionManager) RefreshSession(
 	}
 
 	session = Session{
-		ID:          uuid.New(),
-		PrincipalID: current.PrincipalID,
-		ExpiresAt:   now.Add(RefreshTokenDuration),
+		ID:             uuid.New(),
+		PrincipalID:    current.PrincipalID,
+		ProviderTicket: current.ProviderTicket,
+		ExpiresAt:      now.Add(RefreshTokenDuration),
 	}
 
 	created, err := q.CreateAuthSession(ctx, database.CreateAuthSessionParams{
-		ID:          session.ID,
-		PrincipalID: session.PrincipalID,
-		TokenHash:   newHash,
-		FamilyID:    current.FamilyID,
-		UserAgent:   optionalText(userAgent),
-		IpAddress:   optionalText(ipAddress),
-		ExpiresAt:   timestamptz(session.ExpiresAt),
+		ID:             session.ID,
+		PrincipalID:    session.PrincipalID,
+		TokenHash:      newHash,
+		FamilyID:       current.FamilyID,
+		ProviderTicket: current.ProviderTicket,
+		UserAgent:      optionalText(userAgent),
+		IpAddress:      optionalText(ipAddress),
+		ExpiresAt:      timestamptz(session.ExpiresAt),
 	})
 	if err != nil {
 		return "", Session{}, fmt.Errorf("create rotated auth session: %w", err)
@@ -231,7 +237,7 @@ func (m *SessionManager) RevokeSession(ctx context.Context, rawToken string) err
 		return fmt.Errorf("load auth session for revoke: %w", err)
 	}
 
-	if err := q.RevokeAuthSession(ctx, session.ID); err != nil {
+	if _, err := q.RevokeAuthSessionFamily(ctx, session.FamilyID); err != nil {
 		return fmt.Errorf("revoke auth session: %w", err)
 	}
 
@@ -277,14 +283,6 @@ func (m *SessionManager) ValidateLiveSession(
 	}
 	if !active {
 		return ErrInvalidSession
-	}
-	return nil
-}
-
-func (m *SessionManager) RevokePrincipalSessions(ctx context.Context, principalID uuid.UUID) error {
-	q := database.New(m.store)
-	if _, err := q.RevokeAuthSessionsForPrincipal(ctx, principalID); err != nil {
-		return fmt.Errorf("revoke auth sessions for principal: %w", err)
 	}
 	return nil
 }

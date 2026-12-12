@@ -29,15 +29,27 @@ func cloneMutationAllowed(isManager bool, ownerPrincipalID, actorPrincipalID uui
 	return isManager || ownerPrincipalID == actorPrincipalID
 }
 
+func (h *PodsHandler) podSubjects(ctx context.Context, principalID uuid.UUID) ([]uuid.UUID, *httpx.RequestError) {
+	membership, err := h.Authz.Membership(ctx, principalID)
+	if err != nil {
+		return nil, &httpx.RequestError{Status: http.StatusBadGateway, UserMessage: "failed to verify pod access", Operation: "read current Proxmox group membership", Err: err}
+	}
+	return membership.PrincipalIDs, nil
+}
+
 func (h *PodsHandler) loadAccessibleClonedPod(
 	ctx context.Context,
 	q *database.Queries,
 	currentPrincipalID uuid.UUID,
 	cloneID uuid.UUID,
 ) (database.ClonedPods, *httpx.RequestError) {
+	ids, reqErr := h.podSubjects(ctx, currentPrincipalID)
+	if reqErr != nil {
+		return database.ClonedPods{}, reqErr
+	}
 	clone, err := q.GetAccessibleClonedPodByID(ctx, database.GetAccessibleClonedPodByIDParams{
-		ID:          cloneID,
-		PrincipalID: currentPrincipalID,
+		ID:         cloneID,
+		SubjectIds: ids,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return database.ClonedPods{}, &httpx.RequestError{
@@ -198,9 +210,13 @@ func (h *PodsHandler) visibleCatalogPodBySlug(
 		return publishedPodBase{}, &httpx.RequestError{Status: http.StatusNotFound, UserMessage: "pod not found"}
 	}
 
+	ids, reqErr := h.podSubjects(ctx, principalID)
+	if reqErr != nil {
+		return publishedPodBase{}, reqErr
+	}
 	row, err := q.GetVisiblePublishedPodBySlug(ctx, database.GetVisiblePublishedPodBySlugParams{
-		Slug:        slug,
-		PrincipalID: principalID,
+		Slug:       slug,
+		SubjectIds: ids,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return publishedPodBase{}, &httpx.RequestError{Status: http.StatusNotFound, UserMessage: "pod not found"}

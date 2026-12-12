@@ -169,6 +169,7 @@ CREATE TABLE auth_sessions (
     last_used_at            TIMESTAMPTZ NOT NULL DEFAULT now(),
     expires_at              TIMESTAMPTZ NOT NULL,
     revoked_at              TIMESTAMPTZ NULL,
+    provider_ticket         BYTEA NULL,
     CONSTRAINT auth_sessions_token_hash_not_empty
         CHECK (length(token_hash) > 0)
 );
@@ -183,7 +184,7 @@ CREATE INDEX ix_auth_sessions_principal_id
 -- after a later re-enable. Retired principals retain their historical references.
 CREATE FUNCTION deactivate_principal_access() RETURNS TRIGGER LANGUAGE plpgsql AS $$
 BEGIN
-    UPDATE auth_sessions SET revoked_at = now()
+    UPDATE auth_sessions SET revoked_at = now(), provider_ticket = NULL
     WHERE principal_id = NEW.id AND revoked_at IS NULL;
 
     IF NEW.retired_at IS NOT NULL THEN
@@ -226,8 +227,9 @@ CREATE TABLE inventory_items (
         CHECK (length(trim(name)) > 0),
     CONSTRAINT inventory_items_name_no_slash
         CHECK (name !~ '/'),
-    CONSTRAINT inventory_folder_name_frontend_compatible
-        CHECK (kind <> 'folder' OR name ~ '^[A-Za-z0-9_][A-Za-z0-9_-]{0,62}$'),
+    CONSTRAINT inventory_folder_name_valid
+        CHECK (kind <> 'folder' OR name ~ '^[A-Za-z0-9_][A-Za-z0-9._-]{0,62}$'
+            OR (proxmox_pool_id IS NOT NULL AND name ~ '^[A-Za-z0-9._-]+$')),
     CONSTRAINT inventory_root_must_be_folder
         CHECK (parent_id IS NOT NULL OR kind = 'folder'),
     CONSTRAINT inventory_folder_vm_limit_positive
@@ -299,7 +301,7 @@ CREATE INDEX ix_proxmox_vms_vmid
 -- truth for cross-request serialization.
 -- ----------------------------------------------------------------------------
 CREATE TABLE vm_action_claims (
-    inventory_item_id    UUID PRIMARY KEY REFERENCES inventory_items(id) ON DELETE CASCADE,
+    inventory_item_id    UUID PRIMARY KEY,
     action               TEXT NOT NULL,
     actor_principal_id   UUID NOT NULL REFERENCES principals(id) ON DELETE CASCADE,
     claimed_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -448,9 +450,10 @@ CREATE TABLE request_events (
 CREATE INDEX ix_request_events_request_id_created_at
     ON request_events (request_id, created_at ASC, id ASC);
 
+-- Archived requests retain the original target ID even after its resource is deleted.
 CREATE TABLE inventory_requests (
     request_id          UUID PRIMARY KEY REFERENCES requests(id) ON DELETE CASCADE,
-    inventory_item_id   UUID NOT NULL REFERENCES inventory_items(id) ON DELETE RESTRICT,
+    inventory_item_id   UUID NOT NULL,
     power_action        inventory_request_power_action NULL,
     snapshot_name       TEXT NULL,
     created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -550,6 +553,7 @@ CREATE INDEX ix_published_pods_source_folder_id
 CREATE TABLE pod_clone_claims (
     pod_id               UUID NOT NULL REFERENCES published_pods(id) ON DELETE CASCADE,
     user_principal_id    UUID NOT NULL REFERENCES principals(id) ON DELETE CASCADE,
+    related_owner_ids    UUID[] NOT NULL,
     action               TEXT NOT NULL,
     actor_principal_id   UUID NOT NULL REFERENCES principals(id) ON DELETE CASCADE,
     claimed_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -591,8 +595,7 @@ CREATE TABLE published_pod_vms (
     cpu_count                 INTEGER NOT NULL CHECK (cpu_count > 0),
     memory_mb                 INTEGER NOT NULL CHECK (memory_mb > 0),
     disk_gb                   NUMERIC(12,2) NOT NULL CHECK (disk_gb > 0),
-    allow_mask                BIGINT NOT NULL CHECK (allow_mask >= 0),
-    deny_mask                 BIGINT NOT NULL CHECK (deny_mask >= 0),
+    role_id                   TEXT NOT NULL DEFAULT '',
     is_router                 BOOLEAN NOT NULL DEFAULT false,
     segment_key               TEXT NULL,
     host_octet                INTEGER NULL,
@@ -2173,6 +2176,7 @@ CREATE TABLE pod_operations (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     kind TEXT NOT NULL,
     scope TEXT NOT NULL UNIQUE,
+    target_pool TEXT NOT NULL DEFAULT '',
     folder_id UUID NULL,
     needs_review BOOLEAN NOT NULL DEFAULT false,
     started_at TIMESTAMPTZ NOT NULL DEFAULT now()

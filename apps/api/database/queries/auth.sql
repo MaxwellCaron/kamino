@@ -6,10 +6,10 @@ INSERT INTO auth_sessions (
     family_id,
     user_agent,
     ip_address,
-    expires_at
+    expires_at, provider_ticket
 )
 SELECT sqlc.arg(id), sqlc.arg(principal_id)::uuid, sqlc.arg(token_hash), sqlc.arg(family_id),
-       sqlc.narg(user_agent), sqlc.narg(ip_address), sqlc.arg(expires_at)
+       sqlc.narg(user_agent), sqlc.narg(ip_address), sqlc.arg(expires_at), sqlc.narg(provider_ticket)
 FROM (
     SELECT p.id FROM principals p
     WHERE p.id = sqlc.arg(principal_id) AND p.retired_at IS NULL AND p.status IS TRUE AND p.principal_type = 'user'
@@ -28,21 +28,16 @@ SELECT
     created_at,
     last_used_at,
     expires_at,
-    revoked_at
+    revoked_at, provider_ticket
 FROM auth_sessions
 WHERE token_hash = $1
   AND EXISTS (SELECT 1 FROM principals p WHERE p.id = auth_sessions.principal_id
               AND p.status IS TRUE AND p.retired_at IS NULL FOR SHARE)
 FOR UPDATE;
 
--- name: RevokeAuthSession :exec
-UPDATE auth_sessions
-SET revoked_at = COALESCE(revoked_at, now())
-WHERE id = $1;
-
 -- name: RevokeAuthSessionFamily :execrows
 UPDATE auth_sessions
-SET revoked_at = COALESCE(revoked_at, now())
+SET revoked_at = COALESCE(revoked_at, now()), provider_ticket = NULL
 WHERE family_id = $1
   AND revoked_at IS NULL;
 
@@ -50,6 +45,7 @@ WHERE family_id = $1
 UPDATE auth_sessions
 SET
     revoked_at = now(),
+    provider_ticket = NULL,
     replaced_by_session_id = $2,
     user_agent = $3,
     ip_address = $4,
@@ -89,13 +85,15 @@ SELECT EXISTS (
                   AND p.status IS TRUE AND p.retired_at IS NULL)
 ) AS active;
 
--- name: RevokeAuthSessionsForPrincipal :execrows
-UPDATE auth_sessions
-SET revoked_at = COALESCE(revoked_at, now())
-WHERE principal_id = $1
-  AND revoked_at IS NULL
-  AND expires_at > now();
-
 -- name: DeleteExpiredAuthSessions :execrows
 DELETE FROM auth_sessions
 WHERE auth_sessions.expires_at < sqlc.arg(expired_before);
+
+-- name: GetActiveSessionTicket :one
+SELECT s.provider_ticket FROM auth_sessions s
+JOIN principals p ON p.id = s.principal_id
+WHERE s.id = $1 AND s.principal_id = $2 AND s.revoked_at IS NULL
+  AND s.expires_at > now() AND p.retired_at IS NULL AND p.status IS TRUE;
+
+-- name: UpdateSessionTicket :execrows
+UPDATE auth_sessions SET provider_ticket = $2 WHERE id = $1 AND revoked_at IS NULL;

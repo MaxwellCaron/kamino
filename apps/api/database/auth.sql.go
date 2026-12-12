@@ -20,10 +20,10 @@ INSERT INTO auth_sessions (
     family_id,
     user_agent,
     ip_address,
-    expires_at
+    expires_at, provider_ticket
 )
 SELECT $1, $2::uuid, $3, $4,
-       $5, $6, $7
+       $5, $6, $7, $8
 FROM (
     SELECT p.id FROM principals p
     WHERE p.id = $2 AND p.retired_at IS NULL AND p.status IS TRUE AND p.principal_type = 'user'
@@ -32,13 +32,14 @@ FROM (
 `
 
 type CreateAuthSessionParams struct {
-	ID          uuid.UUID          `json:"id"`
-	PrincipalID uuid.UUID          `json:"principal_id"`
-	TokenHash   string             `json:"token_hash"`
-	FamilyID    uuid.UUID          `json:"family_id"`
-	UserAgent   *string            `json:"user_agent"`
-	IpAddress   *string            `json:"ip_address"`
-	ExpiresAt   pgtype.Timestamptz `json:"expires_at"`
+	ID             uuid.UUID          `json:"id"`
+	PrincipalID    uuid.UUID          `json:"principal_id"`
+	TokenHash      string             `json:"token_hash"`
+	FamilyID       uuid.UUID          `json:"family_id"`
+	UserAgent      *string            `json:"user_agent"`
+	IpAddress      *string            `json:"ip_address"`
+	ExpiresAt      pgtype.Timestamptz `json:"expires_at"`
+	ProviderTicket []byte             `json:"provider_ticket"`
 }
 
 func (q *Queries) CreateAuthSession(ctx context.Context, arg CreateAuthSessionParams) (int64, error) {
@@ -50,6 +51,7 @@ func (q *Queries) CreateAuthSession(ctx context.Context, arg CreateAuthSessionPa
 		arg.UserAgent,
 		arg.IpAddress,
 		arg.ExpiresAt,
+		arg.ProviderTicket,
 	)
 	if err != nil {
 		return 0, err
@@ -70,6 +72,25 @@ func (q *Queries) DeleteExpiredAuthSessions(ctx context.Context, expiredBefore p
 	return result.RowsAffected(), nil
 }
 
+const getActiveSessionTicket = `-- name: GetActiveSessionTicket :one
+SELECT s.provider_ticket FROM auth_sessions s
+JOIN principals p ON p.id = s.principal_id
+WHERE s.id = $1 AND s.principal_id = $2 AND s.revoked_at IS NULL
+  AND s.expires_at > now() AND p.retired_at IS NULL AND p.status IS TRUE
+`
+
+type GetActiveSessionTicketParams struct {
+	ID          uuid.UUID `json:"id"`
+	PrincipalID uuid.UUID `json:"principal_id"`
+}
+
+func (q *Queries) GetActiveSessionTicket(ctx context.Context, arg GetActiveSessionTicketParams) ([]byte, error) {
+	row := q.db.QueryRow(ctx, getActiveSessionTicket, arg.ID, arg.PrincipalID)
+	var provider_ticket []byte
+	err := row.Scan(&provider_ticket)
+	return provider_ticket, err
+}
+
 const getAuthSessionByTokenHashForUpdate = `-- name: GetAuthSessionByTokenHashForUpdate :one
 SELECT
     id,
@@ -82,7 +103,7 @@ SELECT
     created_at,
     last_used_at,
     expires_at,
-    revoked_at
+    revoked_at, provider_ticket
 FROM auth_sessions
 WHERE token_hash = $1
   AND EXISTS (SELECT 1 FROM principals p WHERE p.id = auth_sessions.principal_id
@@ -105,6 +126,7 @@ func (q *Queries) GetAuthSessionByTokenHashForUpdate(ctx context.Context, tokenH
 		&i.LastUsedAt,
 		&i.ExpiresAt,
 		&i.RevokedAt,
+		&i.ProviderTicket,
 	)
 	return i, err
 }
@@ -163,20 +185,9 @@ func (q *Queries) IsAuthSessionFamilyActiveForSession(ctx context.Context, arg I
 	return active, err
 }
 
-const revokeAuthSession = `-- name: RevokeAuthSession :exec
-UPDATE auth_sessions
-SET revoked_at = COALESCE(revoked_at, now())
-WHERE id = $1
-`
-
-func (q *Queries) RevokeAuthSession(ctx context.Context, id uuid.UUID) error {
-	_, err := q.db.Exec(ctx, revokeAuthSession, id)
-	return err
-}
-
 const revokeAuthSessionFamily = `-- name: RevokeAuthSessionFamily :execrows
 UPDATE auth_sessions
-SET revoked_at = COALESCE(revoked_at, now())
+SET revoked_at = COALESCE(revoked_at, now()), provider_ticket = NULL
 WHERE family_id = $1
   AND revoked_at IS NULL
 `
@@ -189,26 +200,11 @@ func (q *Queries) RevokeAuthSessionFamily(ctx context.Context, familyID uuid.UUI
 	return result.RowsAffected(), nil
 }
 
-const revokeAuthSessionsForPrincipal = `-- name: RevokeAuthSessionsForPrincipal :execrows
-UPDATE auth_sessions
-SET revoked_at = COALESCE(revoked_at, now())
-WHERE principal_id = $1
-  AND revoked_at IS NULL
-  AND expires_at > now()
-`
-
-func (q *Queries) RevokeAuthSessionsForPrincipal(ctx context.Context, principalID uuid.UUID) (int64, error) {
-	result, err := q.db.Exec(ctx, revokeAuthSessionsForPrincipal, principalID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const rotateAuthSession = `-- name: RotateAuthSession :exec
 UPDATE auth_sessions
 SET
     revoked_at = now(),
+    provider_ticket = NULL,
     replaced_by_session_id = $2,
     user_agent = $3,
     ip_address = $4,
@@ -242,4 +238,21 @@ WHERE id = $1
 func (q *Queries) UpdateAuthSessionLastUsed(ctx context.Context, id uuid.UUID) error {
 	_, err := q.db.Exec(ctx, updateAuthSessionLastUsed, id)
 	return err
+}
+
+const updateSessionTicket = `-- name: UpdateSessionTicket :execrows
+UPDATE auth_sessions SET provider_ticket = $2 WHERE id = $1 AND revoked_at IS NULL
+`
+
+type UpdateSessionTicketParams struct {
+	ID             uuid.UUID `json:"id"`
+	ProviderTicket []byte    `json:"provider_ticket"`
+}
+
+func (q *Queries) UpdateSessionTicket(ctx context.Context, arg UpdateSessionTicketParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateSessionTicket, arg.ID, arg.ProviderTicket)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

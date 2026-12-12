@@ -1,34 +1,25 @@
 package pods
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"os"
+
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/MaxwellCaron/kamino/database"
+	"github.com/MaxwellCaron/kamino/internal/handlertest"
 	"github.com/MaxwellCaron/kamino/internal/proxmox"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func TestPodOperationRecoveryDatabase(t *testing.T) {
-	url := os.Getenv("KAMINO_SYNC_TEST_DATABASE_URL")
-	if url == "" {
-		t.Skip("set KAMINO_SYNC_TEST_DATABASE_URL to a disposable database with schema.sql applied")
-	}
-	ctx := context.Background()
-	db, err := pgxpool.New(ctx, url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	ctx := proxmox.WithServiceCredentials(t.Context())
+	db := handlertest.NewTestDatabase(t, "../../../database/schema/schema.sql")
 	q := database.New(db)
 	folder := uuid.New()
 	id, err := q.BeginPodOperation(ctx, database.BeginPodOperationParams{Kind: "Clone", Scope: folder.String(), FolderID: &folder})

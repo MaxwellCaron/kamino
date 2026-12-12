@@ -1,5 +1,4 @@
 import type {
-  ApiTreeNode,
   SelectedFolderItem,
   SelectedVmItem,
 } from "@/lib/inventory/inventory-types"
@@ -17,24 +16,14 @@ export function createInventoryDeleteItems({
   vmTargets: Array<SelectedVmItem>
   getVmStatus: (itemId: string) => string | undefined
 }): Array<InventoryDeleteItem> {
-  const items: Array<InventoryDeleteItem> = []
-
-  function visit(node: ApiTreeNode) {
-    if (node.kind === "folder") {
-      items.push({
-        id: node.id,
-        name: node.name,
-        icon: <FolderIcon />,
-        successDescription: "Deleted",
-      })
-
-      for (const child of node.children ?? []) visit(child)
-      return
-    }
-
-    if (!node.vm) return
-
-    items.push({
+  return [
+    ...folderTargets.map((folder) => ({
+      id: folder.id,
+      name: folder.name,
+      icon: <FolderIcon />,
+      successDescription: "Deleted",
+    })),
+    ...vmTargets.map((node) => ({
       id: node.id,
       name: formatVmReference(node.vm.vmid, node.name),
       icon: (
@@ -45,11 +34,6 @@ export function createInventoryDeleteItems({
         />
       ),
       successDescription: "Deleted",
-    })
-  }
-
-  for (const folder of folderTargets) visit(folder)
-  for (const vm of vmTargets) visit(vm)
-
-  return items
+    })),
+  ]
 }

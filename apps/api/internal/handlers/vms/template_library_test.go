@@ -7,7 +7,7 @@ import (
 	"github.com/MaxwellCaron/kamino/database"
 	"github.com/MaxwellCaron/kamino/internal/authorization"
 	"github.com/MaxwellCaron/kamino/internal/inventoryops"
-	"github.com/MaxwellCaron/kamino/internal/proxmox"
+
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -73,76 +73,10 @@ func TestLoadTemplateLibraryOptionsUsesOnlyDirectTemplateChildren(t *testing.T) 
 	}
 }
 
-func TestResolveVMCloneSourceDefaultTemplateLibraryBypassesSourceACL(t *testing.T) {
-	t.Parallel()
-
-	folderID := uuid.New()
-	itemID := uuid.New()
-	principalID := uuid.New()
-	upstreamUUID := uuid.New()
-	isTemplate := true
-
-	reader := &fakeTemplateLibraryReader{fallbackFolderID: folderID, items: map[uuid.UUID]database.GetInventoryItemByIDRow{
-		folderID: {ID: folderID, Kind: database.InventoryItemKindFolder},
-		itemID: {
-			ID:         itemID,
-			ParentID:   &folderID,
-			Kind:       database.InventoryItemKindVm,
-			IsTemplate: &isTemplate,
-		},
-	}}
-	authz := &fakeVMAuthz{
-		requireErr: authorization.ErrForbidden,
-		vmRecord: authorization.VMRecord{
-			InventoryItemID: itemID,
-			Node:            "pve1",
-			Vmid:            101,
-			GuestType:       string(proxmox.GuestQEMU),
-			UpstreamUUID:    upstreamUUID,
-		},
-	}
-	px := &fakeVMProxmox{identity: &proxmox.VMIdentity{UpstreamUUID: upstreamUUID, IsTemplate: true}}
-
-	target, reqErr := resolveVMCloneSource(
-		context.Background(), authz, px, reader, uuid.Nil, principalID, itemID,
-	)
-	if reqErr != nil {
-		t.Fatalf("resolveVMCloneSource() error = %v", reqErr)
-	}
-	if target.ItemID != itemID {
-		t.Fatalf("target item = %s, want %s", target.ItemID, itemID)
-	}
-}
-
-func TestResolveVMCloneSourceOutsideLibraryStillRequiresSourceACL(t *testing.T) {
-	t.Parallel()
-
-	folderID := uuid.New()
-	itemID := uuid.New()
-	isTemplate := true
-	reader := &fakeTemplateLibraryReader{
-		fallbackFolderID: folderID,
-		items: map[uuid.UUID]database.GetInventoryItemByIDRow{
-			itemID: {
-				ID:         itemID,
-				ParentID:   new(uuid.UUID),
-				Kind:       database.InventoryItemKindVm,
-				IsTemplate: &isTemplate,
-			},
-		},
-	}
-
-	_, reqErr := resolveVMCloneSource(
-		context.Background(),
-		&fakeVMAuthz{requireErr: authorization.ErrForbidden},
-		&fakeVMProxmox{},
-		reader,
-		uuid.Nil,
-		uuid.New(),
-		itemID,
-	)
-	if reqErr == nil || reqErr.Status != 403 {
-		t.Fatalf("request error = %#v, want forbidden for an out-of-library source", reqErr)
+func TestTemplateCloneRequiresNativeClonePrivilege(t *testing.T) {
+	_, e := resolveVMCloneSource(context.Background(), &fakeVMAuthz{requireErr: authorization.ErrForbidden}, &fakeVMProxmox{}, uuid.New(), uuid.New())
+	if e == nil || e.Status != 403 {
+		t.Fatalf("expected clone permission denial: %+v", e)
 	}
 }
 

@@ -4,10 +4,6 @@ import type {
   SelectedVmItem,
 } from "../../../lib/inventory/inventory-types"
 import {
-  collectDescendantIds,
-  getVmSelectionLabel,
-} from "../../../lib/inventory/tree/inventory-selection-action-bar-utils"
-import {
   collectPowerVmTargets,
   createInventoryPowerActionToastOptions,
 } from "@/lib/inventory/actions/inventory-power-actions"
@@ -16,9 +12,9 @@ import {
   useInventoryTreeDataContext,
   useInventoryTreeViewContext,
 } from "@/hooks/inventory/tree/use-inventory-tree-context"
-import { collectInventoryDeleteItemIds } from "@/lib/inventory/actions/inventory-delete-items"
 import { createInventoryDeleteItems } from "@/components/inventory/actions/inventory-delete-items"
 import { formatVmReference } from "@/lib/vms/vm-reference"
+import { getVmSelectionLabel } from "../../../lib/inventory/tree/inventory-selection-action-bar-utils"
 import { hasDirectInventoryCapability } from "../../../lib/inventory/inventory-capabilities"
 import { showUnitMutationToast } from "@/components/feedback/mutation-progress-toast"
 import { useDeleteFolder } from "../use-inventory-actions"
@@ -65,30 +61,21 @@ export function useInventorySelectionActions() {
   const powerSelectionLabel = getVmSelectionLabel(powerVmItems)
   const templateSelectionLabel = getVmSelectionLabel(selectedVmItems)
 
-  const coveredBySelectedFolders = new Set<string>()
-  for (const folder of selectedFolderItems) {
-    collectDescendantIds(folder, coveredBySelectedFolders)
-  }
-
-  const deleteFolderTargets = selectedFolderItems.filter(
-    (folder) => !coveredBySelectedFolders.has(folder.id)
-  )
-  const deleteVmTargets = selectedVmItems.filter(
-    (item) => !coveredBySelectedFolders.has(item.id)
-  )
   const deleteItems = createInventoryDeleteItems({
-    folderTargets: deleteFolderTargets,
-    vmTargets: deleteVmTargets,
+    folderTargets: selectedFolderItems,
+    vmTargets: selectedVmItems,
     getVmStatus: getStatus,
   })
-  const deleteTargetCount = deleteFolderTargets.length + deleteVmTargets.length
+  const deleteTargetCount = selectedFolderItems.length + selectedVmItems.length
 
   const canDelete =
     deleteTargetCount > 0 &&
-    deleteFolderTargets.every((folder) =>
-      hasDirectInventoryCapability(folder.permissions, "deleteFolder")
+    selectedFolderItems.every(
+      (folder) =>
+        !folder.children?.length &&
+        hasDirectInventoryCapability(folder.permissions, "deleteFolder")
     ) &&
-    deleteVmTargets.every((item) =>
+    selectedVmItems.every((item) =>
       hasDirectInventoryCapability(item.permissions, "deleteVm")
     )
   const canPower =
@@ -109,7 +96,7 @@ export function useInventorySelectionActions() {
     selectedVmItems.every(
       (item) =>
         item.vm.guest_type === "qemu" &&
-        hasDirectInventoryCapability(item.permissions, "createVm")
+        hasDirectInventoryCapability(item.permissions, "migrateVm")
     )
 
   const open =
@@ -197,18 +184,10 @@ export function useInventorySelectionActions() {
       return
     }
 
-    const folderItemIdToFolderId = new Map<string, string>()
-    for (const folder of deleteFolderTargets) {
-      for (const itemId of collectInventoryDeleteItemIds(folder)) {
-        folderItemIdToFolderId.set(itemId, folder.id)
-      }
-    }
-    const deleteVmTargetIds = new Set(deleteVmTargets.map((vm) => vm.id))
-
     showUnitMutationToast({
       title: `Deleting ${deleteItems.length} item${deleteItems.length === 1 ? "" : "s"}`,
       units: [
-        ...deleteFolderTargets.map((folder) => ({
+        ...selectedFolderItems.map((folder) => ({
           items: createInventoryDeleteItems({
             folderTargets: [folder],
             vmTargets: [],
@@ -222,7 +201,7 @@ export function useInventorySelectionActions() {
             await deleteFolder.mutateAsync({ id: folder.id })
           },
         })),
-        ...deleteVmTargets.map((item) => ({
+        ...selectedVmItems.map((item) => ({
           items: [
             {
               id: item.id,
@@ -237,21 +216,10 @@ export function useInventorySelectionActions() {
         })),
       ],
       onSettled: (result) => {
-        const failedSelectionIds = new Set<string>()
-
-        for (const failure of result.failed) {
-          const folderId = folderItemIdToFolderId.get(failure.id)
-          if (folderId !== undefined) {
-            failedSelectionIds.add(folderId)
-          } else if (deleteVmTargetIds.has(failure.id)) {
-            failedSelectionIds.add(failure.id)
-          }
-        }
-
-        if (failedSelectionIds.size === 0) {
+        if (result.failed.length === 0) {
           clearSelection()
         } else {
-          replaceSelection([...failedSelectionIds])
+          replaceSelection(result.failed.map((item) => item.id))
         }
       },
     })

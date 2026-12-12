@@ -205,7 +205,9 @@ func (c *Client) IsVMIDAvailable(ctx context.Context, vmid int) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("creating request: %w", err)
 	}
-	req.Header.Set("Authorization", c.AuthHeader())
+	if err := c.SetAuthHeaders(ctx, http.MethodGet, req.Header); err != nil {
+		return false, err
+	}
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {

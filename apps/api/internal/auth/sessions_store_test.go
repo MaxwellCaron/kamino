@@ -214,21 +214,6 @@ func (store *fakeSessionStore) execQuery(sql string, args ...any) (pgconn.Comman
 			affected++
 		}
 		return fakeCommandTag(affected), nil
-	case strings.Contains(sql, "UPDATE auth_sessions") && strings.Contains(sql, "principal_id = $1"):
-		principalID := args[0].(uuid.UUID)
-		now := time.Now().UTC()
-		var affected int64
-		for _, row := range store.byID {
-			if row.principalID != principalID || row.revokedAt.Valid {
-				continue
-			}
-			if !row.expiresAt.Valid || !now.Before(row.expiresAt.Time) {
-				continue
-			}
-			row.revokedAt = pgtype.Timestamptz{Time: now, Valid: true}
-			affected++
-		}
-		return fakeCommandTag(affected), nil
 	case strings.Contains(sql, "UPDATE auth_sessions") && strings.Contains(sql, "WHERE id = $1"):
 		id := args[0].(uuid.UUID)
 		row, ok := store.byID[id]

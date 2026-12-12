@@ -5,25 +5,12 @@ import type {
   PodStatus,
   PublishedPodCatalogEntry,
 } from "@/lib/pods/pod-types"
-import { InventoryPermissionBits } from "@/lib/inventory/inventory-permissions"
 import type { PrincipalOption } from "@/lib/inventory/inventory-types"
 import { uuid } from "@/lib/uuid"
 import { z } from "zod"
 
 export const publishPodQuestionTextMaxLength = 256
 export const publishPodTaskContentMaxLength = 4096
-
-const defaultPublishPodVmPermissionAllowMask =
-  InventoryPermissionBits.view |
-  InventoryPermissionBits.consoleVm |
-  InventoryPermissionBits.powerVm |
-  InventoryPermissionBits.viewSnapshots |
-  InventoryPermissionBits.snapshotVm
-
-const publishPodVmPermissionSchema = z.object({
-  allowMask: z.number().int().min(0),
-  denyMask: z.number().int().min(0),
-})
 
 const publishPodAudiencePrincipalSchema = z.object({
   id: z.string().min(1),
@@ -63,7 +50,7 @@ const publishPodVmSchema = z.object({
     .max(254, "Host octet must be between 2 and 254.")
     .nullable()
     .optional(),
-  permissions: publishPodVmPermissionSchema,
+  role_id: z.string(),
 })
 
 const publishPodQuestionSchema = z.object({
@@ -312,13 +299,6 @@ export function createEmptyTask() {
     content: defaultPublishPodTaskContent,
     questions: [],
   } satisfies PublishPodFormValues["tasks"][number]
-}
-
-export function createDefaultPublishPodVmPermissions() {
-  return {
-    allowMask: defaultPublishPodVmPermissionAllowMask,
-    denyMask: 0,
-  } satisfies PublishPodFormValues["virtual_machines"][number]["permissions"]
 }
 
 export function toPodAudiencePrincipal(

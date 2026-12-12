@@ -48,13 +48,6 @@ func (h *PodsHandler) clonePublishedPod(
 		}
 	}
 
-	unavailable, err := h.unavailableTemplates(ctx, q, []uuid.UUID{pod.ID})
-	if err != nil {
-		return database.ClonedPods{}, checkpointError(err)
-	}
-	if unavailable[pod.ID] {
-		return database.ClonedPods{}, &httpx.RequestError{Status: http.StatusConflict, UserMessage: "A pod template is unavailable. Repair or republish the pod before cloning."}
-	}
 	publishedVMs, err := q.ListPublishedPodVMsForClone(ctx, pod.ID)
 	if err != nil {
 		return database.ClonedPods{}, &httpx.RequestError{
@@ -89,15 +82,10 @@ func (h *PodsHandler) clonePublishedPod(
 		return database.ClonedPods{}, journalErr
 	}
 	defer h.reviewUnfinishedPodOperation(ctx)
-	targetFolderID, err := h.Service.CreateFolder(ctx, pod.SourceFolderID, folderName)
-	if err != nil {
-		return database.ClonedPods{}, inventoryRequestError(err)
+	targetFolderID, poolErr := h.createOperationPool(ctx, pod.SourceFolderID, folderName)
+	if poolErr != nil {
+		return database.ClonedPods{}, poolErr
 	}
-
-	if err := q.SetPodOperationFolder(ctx, database.SetPodOperationFolderParams{ID: podOperationID(ctx), FolderID: &targetFolderID}); err != nil {
-		return database.ClonedPods{}, checkpointError(err)
-	}
-
 	var batch *vmidalloc.Batch
 	var created map[int]clonedVM
 	provisioned := false
@@ -189,13 +177,6 @@ func (h *PodsHandler) reclonePublishedPod(
 	progress.Set(podprogress.CloneStepFetching, "Fetching virtual machines in pod.")
 
 	q := database.New(h.DB)
-	unavailable, err := h.unavailableTemplates(ctx, q, []uuid.UUID{clone.PodID})
-	if err != nil {
-		return database.ClonedPods{}, checkpointError(err)
-	}
-	if unavailable[clone.PodID] {
-		return database.ClonedPods{}, &httpx.RequestError{Status: http.StatusConflict, UserMessage: "A pod template is unavailable. Repair or republish the pod before cloning."}
-	}
 	publishedVMs, err := q.ListPublishedPodVMsForClone(ctx, clone.PodID)
 	if err != nil {
 		return database.ClonedPods{}, &httpx.RequestError{

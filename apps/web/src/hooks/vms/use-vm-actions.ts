@@ -8,9 +8,6 @@ import {
   renameVM,
   rollbackSnapshot,
   snapshotsQueryOptions,
-  submitInventoryPowerRequest,
-  submitInventorySnapshotCreateRequest,
-  submitInventorySnapshotRollbackRequest,
   updateVMHardware,
   updateVMNotes,
   vmHardwareQueryOptions,
@@ -81,17 +78,6 @@ export function useMigrateVMs() {
   })
 }
 
-export function useSubmitInventoryPowerRequest() {
-  const queryClient = useQueryClient()
-
-  return useMutation({
-    mutationFn: submitInventoryPowerRequest,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["requests"] })
-    },
-  })
-}
-
 export function useCreateSnapshot(itemId: string) {
   const queryClient = useQueryClient()
 
@@ -101,17 +87,6 @@ export function useCreateSnapshot(itemId: string) {
       queryClient.invalidateQueries({
         queryKey: snapshotsQueryOptions(itemId).queryKey,
       })
-    },
-  })
-}
-
-export function useSubmitInventorySnapshotCreateRequest() {
-  const queryClient = useQueryClient()
-
-  return useMutation({
-    mutationFn: submitInventorySnapshotCreateRequest,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["requests"] })
     },
   })
 }
@@ -210,17 +185,6 @@ export function useRollbackSnapshot(itemId: string) {
       queryClient.invalidateQueries({
         queryKey: snapshotsQueryOptions(itemId).queryKey,
       })
-    },
-  })
-}
-
-export function useSubmitInventorySnapshotRollbackRequest() {
-  const queryClient = useQueryClient()
-
-  return useMutation({
-    mutationFn: submitInventorySnapshotRollbackRequest,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["requests"] })
     },
   })
 }

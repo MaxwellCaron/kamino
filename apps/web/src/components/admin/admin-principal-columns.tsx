@@ -8,7 +8,6 @@ import type { ColumnDef } from "@tanstack/react-table"
 import { FacehashIcon } from "@workspace/ui/components/facehash"
 import { HugeiconsIcon } from "@hugeicons/react"
 import type { IconSvgElement } from "@hugeicons/react"
-import { RelativeTimeCard } from "@workspace/ui/components/relative-time-card"
 
 type PrincipalColumnsOptions = {
   icon: IconSvgElement
@@ -42,23 +41,6 @@ export function getPrincipalColumns({
           </div>
         </div>
       ),
-    },
-    {
-      accessorKey: "created_at",
-      header: "Created",
-      cell: ({ row: { original: principal } }) => {
-        if (!principal.created_at) return "-"
-
-        return (
-          <RelativeTimeCard
-            date={principal.created_at}
-            timezones={["UTC"]}
-            delay={50}
-            closeDelay={150}
-            variant="muted"
-          />
-        )
-      },
     },
     {
       accessorKey: "description",

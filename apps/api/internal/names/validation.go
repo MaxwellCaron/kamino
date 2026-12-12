@@ -10,12 +10,12 @@ var (
 	ErrRequired           = errors.New("Name is required")
 	ErrTooLong            = errors.New("Name must be 63 characters or less")
 	ErrMustStartWithAlnum = errors.New("Name must start with a letter, number, or underscore")
-	ErrInvalidCharacters  = errors.New("Name can only contain letters, numbers, underscores, and hyphens")
+	ErrInvalidCharacters  = errors.New("Name contains an unsupported character")
 )
 
 var (
 	startsWithAlnumOrUnderscorePattern = regexp.MustCompile(`^[A-Za-z0-9_]`)
-	allowedFolderCharactersPattern     = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+	allowedFolderCharactersPattern     = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 	allowedCharactersPattern           = regexp.MustCompile(`^[a-zA-Z0-9-]+$`)
 )
 

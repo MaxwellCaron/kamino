@@ -165,14 +165,6 @@ FROM published_pod_vms ppv
 JOIN published_pods pp ON pp.id = ppv.pod_id
 WHERE ppv.source_inventory_item_id IN (SELECT id FROM subtree)
 
-UNION ALL
-
-SELECT ir.inventory_item_id AS inventory_item_id,
-       'inventory request' AS blocker_type,
-       r.kind AS blocker_name
-FROM inventory_requests ir
-JOIN requests r ON r.id = ir.request_id
-WHERE ir.inventory_item_id IN (SELECT id FROM subtree)
 ORDER BY blocker_type, blocker_name;
 
 -- name: ListInventoryDeletionBlockersInSubtreeExceptPublishedPod :many
@@ -204,14 +196,6 @@ JOIN published_pods pp ON pp.id = ppv.pod_id
 WHERE ppv.source_inventory_item_id IN (SELECT id FROM subtree)
   AND pp.id <> sqlc.arg(excluded_pod_id)
 
-UNION ALL
-
-SELECT ir.inventory_item_id AS inventory_item_id,
-       'inventory request' AS blocker_type,
-       r.kind AS blocker_name
-FROM inventory_requests ir
-JOIN requests r ON r.id = ir.request_id
-WHERE ir.inventory_item_id IN (SELECT id FROM subtree)
 ORDER BY blocker_type, blocker_name;
 
 -- name: UpdateInventoryFolderDetails :exec

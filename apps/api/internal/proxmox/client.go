@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -27,6 +28,7 @@ func guestPath(gt GuestType, node string, vmid int, suffix string) string {
 }
 
 type Client struct {
+	aclEdit            sync.Mutex
 	baseURL            string
 	tokenID            string
 	secret             string
@@ -69,7 +71,7 @@ func NewClient(
 		insecure:           insecure,
 		nodes:              allowedNodes,
 		nodeIndex:          nodeIndex,
-		httpClient:         &http.Client{Transport: transport},
+		httpClient:         &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 		sharedStorageNames: map[string]struct{}{},
 	}
 }
@@ -79,10 +81,6 @@ func (c *Client) SetSharedStorageNames(names []string) {
 }
 
 func (c *Client) BaseURL() string { return c.baseURL }
-
-func (c *Client) AuthHeader() string {
-	return fmt.Sprintf("PVEAPIToken=%s=%s", c.tokenID, c.secret)
-}
 
 func (c *Client) Insecure() bool { return c.insecure }
 
@@ -195,7 +193,9 @@ func (c *Client) request(ctx context.Context, method, path string, form url.Valu
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", c.AuthHeader())
+	if err := c.SetAuthHeaders(ctx, method, req.Header); err != nil {
+		return err
+	}
 	return c.do(req, result)
 }
 

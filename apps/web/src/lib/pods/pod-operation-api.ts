@@ -4,6 +4,7 @@ export interface PodOperationReview {
   id: string
   kind: string
   scope: string
+  target_pool: string
   folder_id: string | null
   vms: Array<{
     name: string

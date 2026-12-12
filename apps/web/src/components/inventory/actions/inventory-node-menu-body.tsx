@@ -6,6 +6,10 @@ import type {
   FolderPowerTargets,
   InventoryPowerAction,
 } from "@/lib/inventory/actions/inventory-power-actions"
+import {
+  showSingleMutationToast,
+  showUnitMutationToast,
+} from "@/components/feedback/mutation-progress-toast"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import type { ApiTreeNode } from "@/lib/inventory/inventory-types"
 import { Delete01Icon } from "@hugeicons/core-free-icons"
@@ -16,13 +20,9 @@ import type { InventoryDialogsContextValue } from "@/lib/inventory/inventory-dia
 import { TemplateMenuItems } from "@/components/inventory/actions/template-menu-items"
 import { VmIcon } from "@/components/vms/vm-icon"
 import { VmMenuItems } from "@/components/inventory/actions/vm-menu-items"
-import { createInventoryDeleteItems } from "@/components/inventory/actions/inventory-delete-items"
 import { createInventoryPowerActionToastOptions } from "@/lib/inventory/actions/inventory-power-actions"
-import { findInventoryTreeNode } from "@/lib/inventory/inventory-tree"
 import { formatVmReference } from "@/lib/vms/vm-reference"
 import { getFolderCapabilities } from "@/lib/inventory/inventory-capabilities"
-import { inventoryTreeQueryOptions } from "@/lib/inventory/inventory-api"
-import { showUnitMutationToast } from "@/components/feedback/mutation-progress-toast"
 import { toast } from "sonner"
 import { useDeleteFolder } from "@/hooks/inventory/use-inventory-actions"
 import { useInventoryDialogs } from "@/hooks/inventory/use-inventory-dialogs"
@@ -57,49 +57,22 @@ export function InventoryNodeMenuBody({
   const { data: vmStatuses } = useQuery(vmStatusQueryOptions)
 
   function handleDeleteFolder() {
-    const tree =
-      queryClient.getQueryData<Array<ApiTreeNode>>(
-        inventoryTreeQueryOptions.queryKey
-      ) ?? []
-
-    const folder = findInventoryTreeNode(tree, itemId)
-
-    if (!folder || folder.kind !== "folder") {
-      toast.error("Failed to load folder details.")
+    if (data.children?.length) {
+      toast.error("Move or remove the pool members before deleting this pool.")
       return
     }
-
-    const deleteItems = createInventoryDeleteItems({
-      folderTargets: [folder as ApiTreeNode & { kind: "folder" }],
-      vmTargets: [],
-      getVmStatus: (id) => {
-        const node = findInventoryTreeNode(tree, id)
-        return node?.vm ? vmStatuses?.[node.vm.vmid] : undefined
-      },
-    })
-
     openConfirm({
-      title: `Delete folder "${data.name}"?`,
+      title: `Delete pool "${data.name}"?`,
       icon: Delete01Icon,
-      description: null,
-      body: <InventoryDeleteConfirmItems items={deleteItems} />,
+      description: "Proxmox can delete an empty pool.",
       actionLabel: "Delete",
       variant: "destructive",
       onConfirm: () => {
-        showUnitMutationToast({
-          title: `Deleting folder "${data.name}"`,
-          units: [
-            {
-              items: deleteItems.map(({ id, name, successDescription }) => ({
-                id,
-                name,
-                successDescription,
-              })),
-              run: async () => {
-                await deleteFolderMutation.mutateAsync({ id: itemId })
-              },
-            },
-          ],
+        showSingleMutationToast({
+          title: "Deleting pool",
+          name: data.name,
+          promise: deleteFolderMutation.mutateAsync({ id: itemId }),
+          successDescription: "Deleted",
         })
       },
     })
@@ -314,14 +287,13 @@ function InventoryNodeMenuItems({
       name={data.name}
       onAction={openConfirm}
       onManagePermissions={managePermissions}
-      onSnapshot={(mode) => {
+      onSnapshot={() => {
         if (data.vm?.vmid == null) return
         openSnapshot({
           itemId,
           currentName: data.name,
           currentVmid: data.vm.vmid,
           guestType: data.vm.guest_type,
-          mode,
         })
       }}
       onClone={clone}

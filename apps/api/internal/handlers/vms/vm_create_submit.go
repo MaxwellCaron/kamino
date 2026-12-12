@@ -11,7 +11,6 @@ import (
 	"github.com/MaxwellCaron/kamino/internal/handlers/httpx"
 	"github.com/MaxwellCaron/kamino/internal/handlers/inventoryview"
 	"github.com/MaxwellCaron/kamino/internal/names"
-	"github.com/MaxwellCaron/kamino/internal/proxmox"
 	"github.com/MaxwellCaron/kamino/internal/vmidalloc"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -150,6 +149,9 @@ func (h *VMCreateHandler) CreateVM(c *gin.Context) {
 	params := map[string]string{
 		"name": req.Name,
 	}
+	if placement.PoolID != "" {
+		params["pool"] = placement.PoolID
+	}
 	upstreamUUID := uuid.New()
 	params["smbios1"] = fmt.Sprintf("uuid=%s", upstreamUUID.String())
 
@@ -218,22 +220,14 @@ func (h *VMCreateHandler) CreateVM(c *gin.Context) {
 		return
 	}
 
-	if err := h.PX.SyncVMPoolMembership(c.Request.Context(), targetNode, vmid, placement.PoolID); err != nil {
-		cleanupProxmoxVM(c.Request.Context(), h.PX, targetNode, vmid, upstreamUUID, "created VM pool sync failure")
-		httpx.WriteLoggedError(c, http.StatusBadGateway, "failed to sync VM pool membership", "sync vm pool membership", err)
-		return
-	}
-
-	itemID, err := h.Importer.SyncVM(
+	itemID, err := h.Service.Native.RecordCreatedGuest(
 		c.Request.Context(),
-		placement.FolderID,
 		targetNode,
 		vmid,
-		proxmox.GuestQEMU,
 		upstreamUUID,
 	)
 	if err != nil {
-		httpx.WriteLoggedError(c, http.StatusInternalServerError, fmt.Sprintf("Proxmox created VM %d on %s. Inventory refresh is pending. Run Proxmox Sync before retrying.", vmid, targetNode), "sync created vm inventory metadata", err)
+		httpx.WriteLoggedError(c, http.StatusInternalServerError, fmt.Sprintf("Proxmox created VM %d on %s. The guest exists. Its Kamino identity reference could not be saved.", vmid, targetNode), "sync created vm inventory metadata", err)
 		return
 	}
 

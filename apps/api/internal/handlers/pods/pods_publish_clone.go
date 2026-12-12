@@ -29,6 +29,7 @@ type clonedVM struct {
 
 // cloneVMOptions holds concurrency/cleanup hooks; exactly one of batch or requestedVMID must be set.
 type cloneVMOptions struct {
+	poolID        string
 	expectedUUID  uuid.UUID
 	batch         *vmidalloc.Batch
 	requestedVMID *int
@@ -120,6 +121,7 @@ func (h *PodsHandler) cloneVerifiedVMIntoFolder(
 	defer release()
 
 	opts.expectedUUID = uuid.New()
+	opts.poolID = placement.PoolID
 	started, reqErr := h.startAndWaitForVMClone(
 		ctx, source, sourceItemID, targetNode, name, full, opts,
 	)
@@ -135,15 +137,6 @@ func (h *PodsHandler) cloneVerifiedVMIntoFolder(
 			Err:         err,
 		}
 	}
-	if err := h.PX.SyncVMPoolMembership(ctx, targetNode, newID, placement.PoolID); err != nil {
-		return clonedVM{}, &httpx.RequestError{
-			Status:      http.StatusBadGateway,
-			UserMessage: "failed to sync VM pool membership",
-			Operation:   "sync pod clone pool membership",
-			Err:         err,
-		}
-	}
-
 	clonedItemID, err := h.Importer.SyncVM(ctx, placement.FolderID, targetNode, newID, proxmox.GuestQEMU, opts.expectedUUID)
 	if err != nil {
 		return clonedVM{}, &httpx.RequestError{
@@ -250,7 +243,7 @@ func (h *PodsHandler) startVMClone(
 				return err
 			}
 			var cloneErr error
-			*task, cloneErr = h.PX.StartCloneVM(ctx, source.Node, source.VMID, vmid, name, full, targetNode)
+			*task, cloneErr = h.PX.StartCloneVMInPool(ctx, source.Node, source.VMID, vmid, name, full, targetNode, opts.poolID)
 			if proxmox.IsVMIDCreateConflict(cloneErr) {
 				if err := q.DeletePodOperationVM(context.WithoutCancel(ctx), database.DeletePodOperationVMParams{OperationID: operationID, Vmid: int32(vmid)}); err != nil {
 					return err

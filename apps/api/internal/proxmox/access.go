@@ -8,12 +8,17 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 )
 
 var ErrInvalidCredentials = errors.New("invalid credentials")
 
 type TicketAuthResult struct {
-	UserID string
+	UserID   string
+	Ticket   string
+	CSRF     string
+	NeedTFA  bool
+	IssuedAt time.Time
 }
 
 type AccessUser struct {
@@ -27,6 +32,16 @@ type AccessUser struct {
 	Groups    string `json:"groups"`
 }
 
+func (u *AccessUser) UnmarshalJSON(data []byte) error {
+	type rawUser AccessUser
+	raw := rawUser{Enable: 1}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*u = AccessUser(raw)
+	return nil
+}
+
 type AccessGroup struct {
 	GroupID string `json:"groupid"`
 	Comment string `json:"comment"`
@@ -35,6 +50,9 @@ type AccessGroup struct {
 
 type ticketAuthResponse struct {
 	Username string `json:"username"`
+	Ticket   string `json:"ticket"`
+	CSRF     string `json:"CSRFPreventionToken"`
+	NeedTFA  int    `json:"NeedTFA"`
 }
 
 func normalizeProxmoxUserID(username, defaultRealm string) string {
@@ -75,19 +93,15 @@ func parseAccessCSV(raw string) []string {
 	return values
 }
 
-func accessUserPath(userid string) string {
-	return "/api2/json/access/users/" + url.PathEscape(userid)
-}
-
-func accessGroupPath(groupid string) string {
-	return "/api2/json/access/groups/" + url.PathEscape(groupid)
-}
-
 // AuthenticateTicket verifies credentials through Proxmox /access/ticket.
 func (c *Client) AuthenticateTicket(
 	ctx context.Context,
 	username, password, defaultRealm string,
 ) (TicketAuthResult, error) {
+	return c.ExchangeTicket(ctx, username, password, defaultRealm, "")
+}
+
+func (c *Client) ExchangeTicket(ctx context.Context, username, password, defaultRealm, challenge string) (TicketAuthResult, error) {
 	userid := normalizeProxmoxUserID(username, defaultRealm)
 	if userid == "" {
 		return TicketAuthResult{}, ErrInvalidCredentials
@@ -95,7 +109,11 @@ func (c *Client) AuthenticateTicket(
 
 	form := url.Values{}
 	form.Set("username", userid)
+	form.Set("new-format", "1")
 	form.Set("password", password)
+	if challenge != "" {
+		form.Set("tfa-challenge", challenge)
+	}
 
 	req, err := c.newRequest(ctx, http.MethodPost, "/api2/json/access/ticket", form)
 	if err != nil {
@@ -104,38 +122,20 @@ func (c *Client) AuthenticateTicket(
 	var resp apiResponse[ticketAuthResponse]
 	if err := c.do(req, &resp); err != nil {
 		var statusErr *apiStatusError
-		if errors.As(err, &statusErr) && (statusErr.statusCode == http.StatusUnauthorized || statusErr.statusCode == http.StatusForbidden) {
-			return TicketAuthResult{}, ErrInvalidCredentials
+		if errors.As(err, &statusErr) {
+			if statusErr.statusCode == http.StatusUnauthorized || statusErr.statusCode == http.StatusForbidden {
+				return TicketAuthResult{}, ErrInvalidCredentials
+			}
+			return TicketAuthResult{}, fmt.Errorf("Proxmox ticket exchange returned HTTP %d", statusErr.statusCode)
 		}
 		return TicketAuthResult{}, fmt.Errorf("authenticate ticket: %w", err)
 	}
 
-	authenticatedUserID := strings.TrimSpace(resp.Data.Username)
-	if authenticatedUserID == "" {
-		authenticatedUserID = userid
+	data := resp.Data
+	if data.Username == "" || data.Ticket == "" || (data.NeedTFA == 0 && (data.CSRF == "" || strings.Contains(data.Ticket, ":!tfa!"))) {
+		return TicketAuthResult{}, errors.New("incomplete Proxmox ticket response")
 	}
-
-	return TicketAuthResult{UserID: authenticatedUserID}, nil
-}
-
-// Access lists can succeed while omitting entries outside the token's ACLs.
-func (c *Client) CheckPrincipalListAccess(ctx context.Context, group string) error {
-	path := "/access/groups"
-	if group != "" {
-		path += "/" + group
-	}
-	var resp apiResponse[map[string]map[string]json.RawMessage]
-	if err := c.get(ctx, "/api2/json/access/permissions?path="+url.QueryEscape(path), &resp); err != nil {
-		return err
-	}
-	privs := resp.Data[path]
-	_, audit := privs["Sys.Audit"]
-	_, modify := privs["User.Modify"]
-	_, allocate := privs["Group.Allocate"]
-	if !audit && !modify && !(group != "" && allocate) {
-		return fmt.Errorf("cannot confirm complete principal listing at %s", path)
-	}
-	return nil
+	return TicketAuthResult{UserID: data.Username, Ticket: data.Ticket, CSRF: data.CSRF, NeedTFA: data.NeedTFA != 0, IssuedAt: time.Now().UTC()}, nil
 }
 
 func (c *Client) ListAccessUsers(ctx context.Context) ([]AccessUser, error) {
@@ -158,108 +158,4 @@ func (c *Client) ListAccessGroups(ctx context.Context) ([]AccessGroup, error) {
 		return nil, fmt.Errorf("missing Proxmox groups listing")
 	}
 	return resp.Data, nil
-}
-
-func (c *Client) CreateAccessUser(ctx context.Context, userid, comment string, enabled bool) error {
-	form := map[string]string{
-		"userid": userid,
-	}
-	if comment != "" {
-		form["comment"] = comment
-	}
-	if !enabled {
-		form["enable"] = "0"
-	}
-
-	var resp apiResponse[any]
-	if err := c.post(ctx, "/api2/json/access/users", form, &resp); err != nil {
-		return fmt.Errorf("create access user: %w", err)
-	}
-	return nil
-}
-
-type AccessUserUpdate struct {
-	Comment   *string
-	FirstName *string
-	LastName  *string
-	Enabled   *bool
-}
-
-func (c *Client) UpdateAccessUser(ctx context.Context, userid string, update AccessUserUpdate) error {
-	form := map[string]string{}
-	if update.Comment != nil {
-		form["comment"] = *update.Comment
-	}
-	if update.FirstName != nil {
-		form["firstname"] = *update.FirstName
-	}
-	if update.LastName != nil {
-		form["lastname"] = *update.LastName
-	}
-	if update.Enabled != nil {
-		if *update.Enabled {
-			form["enable"] = "1"
-		} else {
-			form["enable"] = "0"
-		}
-	}
-	return c.put(ctx, accessUserPath(userid), form, nil)
-}
-
-// AddAccessUserGroups adds groups without replacing existing memberships.
-func (c *Client) AddAccessUserGroups(ctx context.Context, userid string, groups []string) error {
-	return c.updateAccessUserGroups(ctx, userid, groups, true)
-}
-
-// SetAccessUserGroups replaces the user's complete group membership list.
-func (c *Client) SetAccessUserGroups(ctx context.Context, userid string, groups []string) error {
-	return c.updateAccessUserGroups(ctx, userid, groups, false)
-}
-
-func (c *Client) updateAccessUserGroups(
-	ctx context.Context,
-	userid string,
-	groups []string,
-	appendGroups bool,
-) error {
-	form := map[string]string{"groups": strings.Join(groups, ",")}
-	if appendGroups {
-		form["append"] = "1"
-	}
-	return c.put(ctx, accessUserPath(userid), form, nil)
-}
-
-func (c *Client) DeleteAccessUser(ctx context.Context, userid string) error {
-	var resp apiResponse[any]
-	if err := c.delete(ctx, accessUserPath(userid), &resp); err != nil {
-		return fmt.Errorf("delete access user: %w", err)
-	}
-	return nil
-}
-
-func (c *Client) CreateAccessGroup(ctx context.Context, groupid, comment string) error {
-	form := map[string]string{
-		"groupid": groupid,
-	}
-	if comment != "" {
-		form["comment"] = comment
-	}
-
-	var resp apiResponse[any]
-	if err := c.post(ctx, "/api2/json/access/groups", form, &resp); err != nil {
-		return fmt.Errorf("create access group: %w", err)
-	}
-	return nil
-}
-
-func (c *Client) UpdateAccessGroup(ctx context.Context, groupid, comment string) error {
-	return c.put(ctx, accessGroupPath(groupid), map[string]string{"comment": comment}, nil)
-}
-
-func (c *Client) DeleteAccessGroup(ctx context.Context, groupid string) error {
-	var resp apiResponse[any]
-	if err := c.delete(ctx, accessGroupPath(groupid), &resp); err != nil {
-		return fmt.Errorf("delete access group: %w", err)
-	}
-	return nil
 }

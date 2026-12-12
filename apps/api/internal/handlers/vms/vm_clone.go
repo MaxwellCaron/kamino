@@ -12,7 +12,7 @@ import (
 	"github.com/MaxwellCaron/kamino/internal/handlers/httpx"
 	"github.com/MaxwellCaron/kamino/internal/handlers/inventoryview"
 	"github.com/MaxwellCaron/kamino/internal/handlers/vmaccess"
-	"github.com/MaxwellCaron/kamino/internal/inventoryops"
+
 	"github.com/MaxwellCaron/kamino/internal/names"
 	"github.com/MaxwellCaron/kamino/internal/proxmox"
 	"github.com/MaxwellCaron/kamino/internal/vmactions"
@@ -40,25 +40,9 @@ func resolveVMCloneSource(
 	ctx context.Context,
 	authzService vmAuthz,
 	px vmProxmox,
-	templateLibrary inventoryops.ConfiguredFolderReader,
-	configuredFolderID uuid.UUID,
 	principalID uuid.UUID,
 	itemID uuid.UUID,
 ) (vmactions.Target, *httpx.RequestError) {
-	err := inventoryops.ValidateTemplateLibrarySource(ctx, templateLibrary, configuredFolderID, itemID)
-	switch err {
-	case nil:
-		return vmaccess.ResolveVerifiedVMItem(ctx, authzService, px, itemID, true)
-	case inventoryops.ErrTemplateLibraryUnavailable, inventoryops.ErrTemplateSourceOutOfScope:
-	default:
-		return vmactions.Target{}, &httpx.RequestError{
-			Status:      http.StatusInternalServerError,
-			UserMessage: "failed to validate template source",
-			Operation:   "validate configured VM template source",
-			Err:         err,
-		}
-	}
-
 	return vmaccess.ResolveVerifiedVMItemPermission(
 		ctx, authzService, px, principalID, itemID, authorization.CloneVM, true,
 	)
@@ -154,7 +138,7 @@ func (h *VMHandler) CloneVM(c *gin.Context) {
 		return
 	}
 	source, reqErr := resolveVMCloneSource(
-		c.Request.Context(), h.Authz, h.PX, h.TemplateLibrary, h.TemplatesFolderItemID, principalID, itemID,
+		c.Request.Context(), h.Authz, h.PX, principalID, itemID,
 	)
 	if reqErr != nil {
 		httpx.WriteRequestError(c, reqErr)
@@ -238,7 +222,7 @@ func (h *VMHandler) CloneVM(c *gin.Context) {
 	runCloneWithOperationSlot(c, acquireOp, func() bool {
 		return h.runClaimedVMAction(c, source.ItemID, "clone_vm", principalID, func() bool {
 			newID, err := h.Allocator.RunSingle(c.Request.Context(), req.NewID, func(vmid int) error {
-				return h.PX.CloneVM(c.Request.Context(), source.Node, source.VMID, vmid, req.Name, req.Full, targetNode)
+				return h.PX.CloneVMInPool(c.Request.Context(), source.Node, source.VMID, vmid, req.Name, req.Full, targetNode, placement.PoolID)
 			})
 			switch {
 			case err == nil:
@@ -254,12 +238,6 @@ func (h *VMHandler) CloneVM(c *gin.Context) {
 			if err := h.PX.SetVMUpstreamUUID(c.Request.Context(), targetNode, newID, upstreamUUID); err != nil {
 				cleanupProxmoxVM(c.Request.Context(), h.PX, targetNode, newID, upstreamUUID, "cloned VM identity failure")
 				httpx.WriteLoggedError(c, http.StatusBadGateway, fmt.Sprintf("Proxmox cloned VM %d on %s. Check its identity before retrying.", newID, targetNode), "assign cloned vm upstream uuid", err)
-				return false
-			}
-
-			if err := h.PX.SyncVMPoolMembership(c.Request.Context(), targetNode, newID, placement.PoolID); err != nil {
-				cleanupProxmoxVM(c.Request.Context(), h.PX, targetNode, newID, upstreamUUID, "cloned VM pool sync failure")
-				httpx.WriteLoggedError(c, http.StatusBadGateway, "failed to sync VM pool membership", "sync cloned vm pool membership", err)
 				return false
 			}
 
@@ -292,16 +270,14 @@ func (h *VMHandler) CloneVM(c *gin.Context) {
 				}
 			}
 
-			clonedItemID, err := h.Importer.SyncVM(
+			clonedItemID, err := h.Service.Native.RecordCreatedGuest(
 				c.Request.Context(),
-				placement.FolderID,
 				targetNode,
 				newID,
-				proxmox.GuestQEMU,
 				upstreamUUID,
 			)
 			if err != nil {
-				httpx.WriteLoggedError(c, http.StatusInternalServerError, fmt.Sprintf("Proxmox cloned VM %d on %s. Inventory refresh is pending. Run Proxmox Sync before retrying.", newID, targetNode), "sync cloned vm inventory metadata", err)
+				httpx.WriteLoggedError(c, http.StatusInternalServerError, fmt.Sprintf("Proxmox cloned VM %d on %s. The guest exists. Its Kamino identity reference could not be saved.", newID, targetNode), "sync cloned vm inventory metadata", err)
 				return false
 			}
 
@@ -376,19 +352,15 @@ func (h *VMHandler) ConvertToTemplate(c *gin.Context) {
 		operationLimit,
 		targets,
 		acquireOp,
-		func(ctx context.Context, target vmactions.Target) (bool, bool, error) {
-			inventorySyncFailed := false
+		func(ctx context.Context, target vmactions.Target) (bool, error) {
 			actionErr, claimed := h.runClaimedBulkVMAction(ctx, target, "convert_to_template", principalID, func() error {
 				if err := h.PX.ConvertToTemplate(ctx, target.Node, target.VMID); err != nil {
 					return err
 				}
-				if err := h.Importer.RefreshVM(ctx, target.ItemID); err != nil {
-					inventorySyncFailed = true
-					return err
-				}
+				h.Service.NotifyInventoryChanged(ctx, target.ItemID)
 				return nil
 			})
-			return claimed, inventorySyncFailed, actionErr
+			return claimed, actionErr
 		},
 	)
 
@@ -419,10 +391,6 @@ func (h *VMHandler) ConvertToTemplate(c *gin.Context) {
 		if outcome.err != nil {
 			errMessage := "templatize failed"
 			operation := "convert vm to template"
-			if outcome.inventorySyncFailed {
-				errMessage = "inventory sync failed"
-				operation = "update vm template state in inventory"
-			}
 			httpx.LogRequestError(c, operation+" item_id="+target.ItemID.String(), outcome.err)
 			h.Audit.RecordFailure(ctx, audit.EventParams{
 				ActorPrincipalID: &principalID,

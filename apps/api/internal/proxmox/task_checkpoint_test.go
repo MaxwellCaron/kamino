@@ -44,7 +44,7 @@ func TestTaskCheckpointPrecedesPowerStatusPoll(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			ctx := WithTaskObserver(context.Background(), func(_ context.Context, task Task) error {
+			ctx := WithTaskObserver(WithServiceCredentials(t.Context()), func(_ context.Context, task Task) error {
 				if task.Node != "node1" || task.UPID != upid || submissions.Load() != 1 {
 					t.Errorf("unexpected accepted task %+v", task)
 				}
@@ -91,7 +91,7 @@ func TestUncertainTaskSubmissionDoesNotCheckpointOrReplay(t *testing.T) {
 				_, _ = w.Write([]byte(tc.body))
 			}))
 			defer server.Close()
-			ctx := WithTaskObserver(context.Background(), func(context.Context, Task) error { t.Error("checkpoint without a confirmed task ID"); return nil })
+			ctx := WithTaskObserver(WithServiceCredentials(t.Context()), func(context.Context, Task) error { t.Error("checkpoint without a confirmed task ID"); return nil })
 			err := NewHTTPTestClient(server).StartVM(ctx, GuestQEMU, "node1", 101)
 			if err == nil || errors.Is(err, ErrOutcomeUnconfirmed) != tc.uncertain || submits.Load() != 1 {
 				t.Fatalf("result=%v, submits=%d", err, submits.Load())

@@ -3,15 +3,17 @@ package pods
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
-	"strings"
+	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/MaxwellCaron/kamino/database"
-	"github.com/MaxwellCaron/kamino/internal/authorization"
 	"github.com/MaxwellCaron/kamino/internal/inventory"
 	"github.com/MaxwellCaron/kamino/internal/inventoryops"
+	"github.com/MaxwellCaron/kamino/internal/proxmox"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -145,75 +147,6 @@ func TestPublishedPodDeleteHasCloneConflict(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := publishedPodDeleteHasCloneConflict(tt.err); got != tt.want {
 				t.Fatalf("publishedPodDeleteHasCloneConflict() = %v, want %v", got, tt.want)
-			}
-		})
-	}
-}
-
-func TestValidatePublishedPodPermissions(t *testing.T) {
-	tests := []struct {
-		name    string
-		perms   publishPodPermissionRequest
-		wantErr bool
-		errMsg  string
-	}{
-		{
-			name:    "valid non-overlapping masks",
-			perms:   publishPodPermissionRequest{AllowMask: 3, DenyMask: 12},
-			wantErr: false,
-		},
-		{
-			name:    "valid allow only",
-			perms:   publishPodPermissionRequest{AllowMask: 7, DenyMask: 0},
-			wantErr: false,
-		},
-		{
-			name:    "valid deny only",
-			perms:   publishPodPermissionRequest{AllowMask: 0, DenyMask: 4},
-			wantErr: false,
-		},
-		{
-			name:    "valid both zero",
-			perms:   publishPodPermissionRequest{AllowMask: 0, DenyMask: 0},
-			wantErr: false,
-		},
-		{
-			name:    "negative allow mask",
-			perms:   publishPodPermissionRequest{AllowMask: -1, DenyMask: 0},
-			wantErr: true,
-			errMsg:  "non-negative",
-		},
-		{
-			name:    "negative deny mask",
-			perms:   publishPodPermissionRequest{AllowMask: 0, DenyMask: -1},
-			wantErr: true,
-			errMsg:  "non-negative",
-		},
-		{
-			name:    "overlapping masks",
-			perms:   publishPodPermissionRequest{AllowMask: 5, DenyMask: 7},
-			wantErr: true,
-			errMsg:  "overlap",
-		},
-		{
-			name:    "mask exceeds full access",
-			perms:   publishPodPermissionRequest{AllowMask: int64(authorization.FullAccessMask) << 1, DenyMask: 0},
-			wantErr: true,
-			errMsg:  "unsupported bits",
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			err := validatePublishedPodPermissions(tt.perms)
-			if tt.wantErr {
-				if err == nil {
-					t.Fatal("expected error, got nil")
-				}
-				if tt.errMsg != "" && !strings.Contains(err.Error(), tt.errMsg) {
-					t.Errorf("error %q does not contain %q", err.Error(), tt.errMsg)
-				}
-			} else if err != nil {
-				t.Fatalf("unexpected error: %v", err)
 			}
 		})
 	}
@@ -513,8 +446,7 @@ func TestPreservePublishedPodTemplateRefs(t *testing.T) {
 		{
 			RequestInventoryItemID: sourceID,
 			Name:                   "web-1",
-			AllowMask:              1,
-			DenyMask:               2,
+			RoleID:                 "PVEVMUser",
 			IsRouter:               false,
 			SegmentKey:             &lan,
 			HostOctet:              int32Ptr(50),
@@ -529,6 +461,9 @@ func TestPreservePublishedPodTemplateRefs(t *testing.T) {
 		t.Fatalf("len = %d, want 1", len(preserved))
 	}
 	got := preserved[0]
+	if got.RoleID != "PVEVMUser" {
+		t.Errorf("preserved role = %q", got.RoleID)
+	}
 	if got.IsRouter != false {
 		t.Errorf("IsRouter = %v, want false", got.IsRouter)
 	}
@@ -720,5 +655,55 @@ func TestPublishedPodDeleteSuccessOrdersResourceCleanupBeforeMetadataDeletes(t *
 		if events[i] != want[i] {
 			t.Fatalf("events = %v, want %v", events, want)
 		}
+	}
+}
+
+func TestPublishedCloneRolesUseCallerTicket(t *testing.T) {
+	var reads, writes atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Cookie") != "PVEAuthCookie=test-ticket" || r.Header.Get("Authorization") != "" {
+			t.Error("role operation did not use caller ticket")
+		}
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api2/json/access/roles":
+			reads.Add(1)
+			fmt.Fprint(w, `{"data":[{"roleid":"LabStudent"}]}`)
+		case r.Method == http.MethodPut && r.URL.Path == "/api2/json/access/acl":
+			writes.Add(1)
+			if r.FormValue("path") != "/vms/123" || (r.FormValue("users") != "owner@ad" && r.FormValue("groups") != "lab-group") || r.FormValue("roles") != "LabStudent" || r.FormValue("propagate") != "0" || r.Header.Get("CSRFPreventionToken") != "test-csrf" {
+				t.Error("unexpected clone role assignment")
+			}
+			fmt.Fprint(w, `{"data":null}`)
+		default:
+			t.Errorf("unexpected provider call %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+	h := PodsHandler{PX: proxmox.NewHTTPTestClient(upstream)}
+	ctx := proxmox.WithUserTicket(context.Background(), "session", proxmox.TicketAuthResult{Ticket: "test-ticket", CSRF: "test-csrf", IssuedAt: time.Now()})
+	if err := h.validatePublishedRoles(ctx, []string{"", ""}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.applyPublishedPodVMRole(ctx, "user", "owner@ad", 122, ""); err != nil {
+		t.Fatal(err)
+	}
+	if reads.Load() != 0 || writes.Load() != 0 {
+		t.Fatal("inherited access touched Proxmox ACLs")
+	}
+	if err := h.validatePublishedRoles(ctx, []string{"LabStudent", "LabStudent", ""}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.validatePublishedRoles(ctx, []string{"RemovedRole"}); err == nil || err.Status != http.StatusUnprocessableEntity {
+		t.Fatalf("missing role validation = %+v", err)
+	}
+	if err := h.applyPublishedPodVMRole(ctx, "user", "owner@ad", 123, "LabStudent"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.applyPublishedPodVMRole(ctx, "group", "lab-group", 123, "LabStudent"); err != nil {
+		t.Fatal(err)
+	}
+	if reads.Load() != 2 || writes.Load() != 2 {
+		t.Fatalf("provider received %d role reads and %d assignments", reads.Load(), writes.Load())
 	}
 }

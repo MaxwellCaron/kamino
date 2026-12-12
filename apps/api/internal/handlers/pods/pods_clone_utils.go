@@ -36,27 +36,6 @@ func cloneOwnerFromPrincipal(row database.ListPrincipalDetailsByIDsRow) publishe
 	}
 }
 
-func managerCloneFolderName(displayLabel string) (string, error) {
-	const maxLen = 63
-
-	name := names.Normalize(displayLabel)
-	if err := names.ValidateFolder(name); err == nil {
-		return name, nil
-	}
-
-	folderName := sanitizeFolderNameString(name)
-	if folderName == "" {
-		return "", fmt.Errorf("principal cannot be used as a pod folder name")
-	}
-	if len(folderName) > maxLen {
-		folderName = strings.TrimRight(folderName[:maxLen], "-")
-	}
-	if err := names.ValidateFolder(folderName); err != nil {
-		return "", fmt.Errorf("principal cannot be used as a pod folder name")
-	}
-	return folderName, nil
-}
-
 func sanitizeFolderNameString(input string) string {
 	var builder strings.Builder
 	lastDash := false
@@ -75,30 +54,21 @@ func sanitizeFolderNameString(input string) string {
 	return strings.Trim(builder.String(), "-")
 }
 
-func cloneFolderName(username string) (string, error) {
-	name := names.Normalize(username)
-	if len(name) > 0 && name[0] >= '0' && name[0] <= '9' {
+func cloneFolderName(principal string) (string, error) {
+	name := names.Normalize(principal)
+	if names.ValidateFolder(name) != nil {
+		name = sanitizeFolderNameString(name)
+	}
+	if name == "" {
+		return "", fmt.Errorf("principal cannot be used as a pod folder name")
+	}
+	if (name[0] >= '0' && name[0] <= '9') || name[0] == '_' {
 		name = "User-" + name
 	}
-	if err := names.ValidateFolder(name); err == nil {
-		return name, nil
+	if len(name) > 63 {
+		name = strings.TrimRight(name[:63], "-")
 	}
-
-	folderName := sanitizeFolderNameString(name)
-	if folderName == "" {
-		return "", fmt.Errorf("username cannot be used as a pod folder name")
-	}
-	if folderName[0] >= '0' && folderName[0] <= '9' {
-		folderName = "User-" + folderName
-	}
-	if len(folderName) > 63 {
-		folderName = strings.TrimRight(folderName[:63], "-")
-	}
-	if err := names.ValidateFolder(folderName); err != nil {
-		return "", err
-	}
-
-	return folderName, nil
+	return name, names.ValidateFolder(name)
 }
 
 func answersMatch(answer, expected string) bool {

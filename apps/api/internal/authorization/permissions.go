@@ -269,52 +269,30 @@ func KnownInventoryPermissionMask() Mask {
 type EffectivePermissions struct {
 	AllowedMask Mask `json:"allowed_mask"`
 	DeniedMask  Mask `json:"denied_mask"`
-	RequestMask Mask `json:"request_mask"`
 }
 
 func (m Mask) Has(required Mask) bool {
 	return (m & required) == required
 }
 
+func (p EffectivePermissions) Actions() []InventoryPermission {
+	actions := []InventoryPermission{}
+	for _, def := range inventoryPermissionDefinitions {
+		if p.Has(def.Bit) {
+			actions = append(actions, def.Key)
+		}
+	}
+	if p.Has(RollbackSnapshotVM) {
+		actions = append(actions, "rollbackSnapshotVm")
+	}
+	if p.Has(MigrateVM) {
+		actions = append(actions, "migrateVm")
+	}
+	return actions
+}
+
 func (p EffectivePermissions) Has(required Mask) bool {
 	return p.AllowedMask.Has(required)
-}
-
-func (p EffectivePermissions) CanRequest(required Mask) bool {
-	return (p.RequestMask & required) == required
-}
-
-var defaultRequestableInventoryMaskByTargetKind = map[InventoryPermissionTargetKind]Mask{
-	InventoryPermissionTargetKindVM: PowerVM | SnapshotVM,
-}
-
-func EffectivePermissionsForTargetKind(
-	targetKind InventoryPermissionTargetKind,
-	allowedMask Mask,
-	deniedMask Mask,
-) EffectivePermissions {
-	return EffectivePermissions{
-		AllowedMask: allowedMask,
-		DeniedMask:  deniedMask,
-		RequestMask: requestableInventoryMask(targetKind, allowedMask, deniedMask),
-	}
-}
-
-func requestableInventoryMask(
-	targetKind InventoryPermissionTargetKind,
-	allowedMask Mask,
-	deniedMask Mask,
-) Mask {
-	if (allowedMask & View) != View {
-		return 0
-	}
-
-	requestableMask, ok := defaultRequestableInventoryMaskByTargetKind[targetKind]
-	if !ok || requestableMask == 0 {
-		return 0
-	}
-
-	return requestableMask &^ allowedMask &^ deniedMask
 }
 
 type EffectiveManagementPermissions struct {
@@ -367,7 +345,7 @@ var managementPermissionDefinitions = []ManagementPermissionDefinition{
 	{
 		Key:          ManagementPermissionManager,
 		Label:        "Manager",
-		Description:  "Can review and determine outcomes of request queue items.",
+		Description:  "Can develop and publish pods and manage their clones.",
 		SectionKey:   "roles",
 		SectionLabel: "Roles",
 		SectionOrder: 0,

@@ -77,10 +77,16 @@ func (h *PodsHandler) GetCatalogPodClone(c *gin.Context) {
 		return
 	}
 
+	ids, reqErr := h.podSubjects(c.Request.Context(), principalID)
+	if reqErr != nil {
+		httpx.WriteRequestError(c, reqErr)
+		return
+	}
 	q := database.New(h.DB)
 	clone, err := q.GetAccessibleClonedPodByPodID(c.Request.Context(), database.GetAccessibleClonedPodByPodIDParams{
 		PodID:       pod.ID,
 		PrincipalID: principalID,
+		SubjectIds:  ids,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		c.JSON(http.StatusOK, nil)
@@ -107,6 +113,11 @@ func (h *PodsHandler) ListCatalogCloneSummaries(c *gin.Context) {
 		return
 	}
 
+	ids, reqErr := h.podSubjects(c.Request.Context(), principalID)
+	if reqErr != nil {
+		httpx.WriteRequestError(c, reqErr)
+		return
+	}
 	q := database.New(h.DB)
 	isProtected, err := h.Authz.HasProtectedAccess(c.Request.Context(), principalID)
 	if err != nil {
@@ -127,7 +138,7 @@ func (h *PodsHandler) ListCatalogCloneSummaries(c *gin.Context) {
 			}
 		}
 	} else {
-		rows, err := q.ListVisiblePublishedPodsForPrincipal(c.Request.Context(), principalID)
+		rows, err := q.ListVisiblePublishedPodsForPrincipal(c.Request.Context(), ids)
 		if err != nil {
 			httpx.WriteLoggedError(c, http.StatusInternalServerError, "failed to load pod catalog", "list visible published pod catalog for clone summaries", err)
 			return
@@ -148,6 +159,7 @@ func (h *PodsHandler) ListCatalogCloneSummaries(c *gin.Context) {
 	cloneRows, err := q.ListAccessibleClonedPodSummariesByPodIDs(c.Request.Context(), database.ListAccessibleClonedPodSummariesByPodIDsParams{
 		Column1:     podIDs,
 		PrincipalID: principalID,
+		SubjectIds:  ids,
 	})
 	if err != nil {
 		httpx.WriteLoggedError(c, http.StatusInternalServerError, "failed to load clone summaries", "list accessible cloned pod summaries", err)
@@ -229,10 +241,17 @@ func (h *PodsHandler) CloneCatalogPod(c *gin.Context) {
 		return
 	}
 
+	ids, reqErr := h.podSubjects(c.Request.Context(), principalID)
+	if reqErr != nil {
+		progress.Fail(reqErr.UserMessage)
+		httpx.WriteRequestError(c, reqErr)
+		return
+	}
 	q := database.New(h.DB)
 	if _, err := q.GetAccessibleClonedPodByPodID(c.Request.Context(), database.GetAccessibleClonedPodByPodIDParams{
 		PodID:       pod.ID,
 		PrincipalID: principalID,
+		SubjectIds:  ids,
 	}); err == nil {
 		progress.Fail("pod already cloned")
 		httpx.WriteRequestError(c, &httpx.RequestError{Status: http.StatusConflict, UserMessage: "pod already cloned"})

@@ -197,7 +197,6 @@ func TestVMCloneCloneVM_ScopedRejectsZeroNICSourceForManagerPersonalPod(t *testi
 	h := &VMHandler{
 		Authz:              authz,
 		PX:                 px,
-		TemplateLibrary:    &fakeTemplateLibraryReader{},
 		NetworkScopeReader: reader,
 		NetworkCatalog:     handlertest.TestNetworkCatalog(t),
 	}
@@ -245,7 +244,6 @@ func TestVMCloneCloneVM_ScopedRejectsZeroNICSourceDevPod(t *testing.T) {
 	h := &VMHandler{
 		Authz:              authz,
 		PX:                 px,
-		TemplateLibrary:    &fakeTemplateLibraryReader{},
 		NetworkScopeReader: reader,
 		NetworkCatalog:     handlertest.TestNetworkCatalog(t),
 	}

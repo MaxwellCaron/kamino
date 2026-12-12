@@ -23,7 +23,7 @@ func TestInventoryImportDatabase(t *testing.T) {
 	if url == "" {
 		t.Skip("set KAMINO_SYNC_TEST_DATABASE_URL to an isolated test database")
 	}
-	ctx := context.Background()
+	ctx := proxmox.WithServiceCredentials(t.Context())
 	config, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		t.Fatal(err)

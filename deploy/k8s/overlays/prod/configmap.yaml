@@ -11,8 +11,4 @@ data:
   FRONTEND_URL: https://placeholder.invalid
   TRUSTED_PROXY_CIDRS: ""
   PROXMOX_INSECURE: "false"
-  PROXMOX_INITIAL_SYNC_ENABLED: "true"
-  PRINCIPAL_PROVIDER: active_directory
-  PRINCIPAL_INITIAL_SYNC_ENABLED: "true"
   PROXMOX_AUTH_REALM: pve
-  LDAP_INSECURE: "false"

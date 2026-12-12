@@ -194,7 +194,10 @@ type sdnPermissionDB struct {
 	allowed bool
 }
 
-func (db *sdnPermissionDB) Query(context.Context, string, ...any) (pgx.Rows, error) {
+func (db *sdnPermissionDB) Query(_ context.Context, query string, args ...any) (pgx.Rows, error) {
+	if strings.Contains(query, "ListEffectivePrincipalIDs") {
+		return &sdnPermissionRows{available: true, subject: args[0].(uuid.UUID)}, nil
+	}
 	return &sdnPermissionRows{available: db.allowed}, nil
 }
 
@@ -207,6 +210,7 @@ type sdnAuditRow struct{}
 func (sdnAuditRow) Scan(...any) error { return nil }
 
 type sdnPermissionRows struct {
+	subject uuid.UUID
 	pgx.Rows
 	available bool
 }
@@ -217,6 +221,10 @@ func (r *sdnPermissionRows) Next() bool {
 	return available
 }
 func (r *sdnPermissionRows) Scan(dest ...any) error {
+	if r.subject != uuid.Nil {
+		*dest[0].(*uuid.UUID) = r.subject
+		return nil
+	}
 	*dest[0].(*string) = string(authorization.ManagementPermissionAdministrator)
 	return nil
 }

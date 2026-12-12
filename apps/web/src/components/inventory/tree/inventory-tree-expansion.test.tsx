@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import type { ApiTreeNode } from "../../../lib/inventory/inventory-types"
-import { InventoryPermissionBits } from "../../../lib/inventory/inventory-permissions"
+import { InventoryPermissionKeys } from "../../../lib/inventory/inventory-permissions"
 import { InventoryTreeProvider } from "./inventory-tree-provider"
 import { useInventoryTreeViewContext } from "@/hooks/inventory/tree/use-inventory-tree-context"
 
@@ -10,11 +10,7 @@ const folder: ApiTreeNode = {
   id: "folder-1",
   name: "Folder",
   kind: "folder",
-  permissions: {
-    allowed_mask: InventoryPermissionBits.view,
-    denied_mask: 0,
-    request_mask: 0,
-  },
+  permissions: [InventoryPermissionKeys.view],
 }
 
 vi.mock("@tanstack/react-router", () => ({

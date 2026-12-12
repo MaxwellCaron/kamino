@@ -83,7 +83,7 @@ function getRoleDefinitions(
     byKey.get(ManagementPermissionKeys.manager) ?? {
       key: ManagementPermissionKeys.manager,
       label: "Manager",
-      description: "Can review and determine outcomes of request queue items.",
+      description: "Can develop, publish, and manage pods.",
       dangerous: false,
       bootstrap_only: false,
     },

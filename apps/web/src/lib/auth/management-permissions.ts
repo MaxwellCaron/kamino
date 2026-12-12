@@ -75,7 +75,7 @@ export function canAccessAdmin(
   )
 }
 
-export function canAccessRequestQueue(
+export function canAccessManager(
   permissions:
     | {
         grants: Array<ManagementPermissionKey>

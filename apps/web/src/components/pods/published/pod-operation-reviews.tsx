@@ -32,6 +32,9 @@ export function PodOperationReviews() {
             </summary>
             <div className="mt-2 flex flex-col items-start gap-2 text-sm">
               <span className="break-all">Scope {op.scope}</span>
+              {op.target_pool && (
+                <span className="break-all">Proxmox pool {op.target_pool}</span>
+              )}
               {op.folder_id && (
                 <span className="break-all">Folder {op.folder_id}</span>
               )}

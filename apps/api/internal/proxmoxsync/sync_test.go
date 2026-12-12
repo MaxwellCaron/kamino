@@ -18,7 +18,7 @@ func TestWaitForVMConfigSummaryPreservesConfigError(t *testing.T) {
 	}))
 	defer server.Close()
 	importer := NewInventoryImporter(nil, proxmox.NewHTTPTestClient(server))
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	ctx, cancel := context.WithTimeout(proxmox.WithServiceCredentials(t.Context()), 100*time.Millisecond)
 	defer cancel()
 	_, err := importer.waitForVMConfigSummary(ctx, proxmox.GuestQEMU, "node1", 334)
 	if !errors.Is(err, context.DeadlineExceeded) {

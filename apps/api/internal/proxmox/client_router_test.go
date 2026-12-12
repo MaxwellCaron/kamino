@@ -1,7 +1,6 @@
 package proxmox
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -53,7 +52,7 @@ func TestSetVMNetworkBridgePreservesNICShape(t *testing.T) {
 	defer server.Close()
 
 	client := NewHTTPTestClient(server)
-	if err := client.SetVMNetworkBridge(context.Background(), "node1", 101, "net1", "pod"); err != nil {
+	if err := client.SetVMNetworkBridge(WithServiceCredentials(t.Context()), "node1", 101, "net1", "pod"); err != nil {
 		t.Fatalf("SetVMNetworkBridge() error = %v", err)
 	}
 
@@ -97,7 +96,7 @@ func TestSetVMNetworkAttachmentAppliesInnerVLANTag(t *testing.T) {
 
 	client := NewHTTPTestClient(server)
 	tag := 24
-	if err := client.SetVMNetworkAttachment(context.Background(), "node1", 101, "net0", NetworkAttachment{
+	if err := client.SetVMNetworkAttachment(WithServiceCredentials(t.Context()), "node1", 101, "net0", NetworkAttachment{
 		Bridge:   "pod",
 		VLANTag:  &tag,
 		Firewall: true,
@@ -130,7 +129,7 @@ func TestDeleteVMNetworkDevice(t *testing.T) {
 	defer server.Close()
 
 	client := NewHTTPTestClient(server)
-	if err := client.DeleteVMNetworkDevice(context.Background(), "node1", 101, "net2"); err != nil {
+	if err := client.DeleteVMNetworkDevice(WithServiceCredentials(t.Context()), "node1", 101, "net2"); err != nil {
 		t.Fatalf("DeleteVMNetworkDevice() error = %v", err)
 	}
 
@@ -147,7 +146,7 @@ func TestDeleteVMNetworkDeviceRejectsInvalidDevice(t *testing.T) {
 
 	for _, device := range []string{"", "eth2", "net-1", "net02", "net32"} {
 		t.Run(device, func(t *testing.T) {
-			if err := client.DeleteVMNetworkDevice(context.Background(), "node1", 101, device); err == nil {
+			if err := client.DeleteVMNetworkDevice(WithServiceCredentials(t.Context()), "node1", 101, device); err == nil {
 				t.Fatalf("DeleteVMNetworkDevice(%q) expected error", device)
 			}
 		})
@@ -177,7 +176,7 @@ func TestSetVMCloudInitCustomSendsExpectedPayload(t *testing.T) {
 
 	client := NewHTTPTestClient(server)
 	if err := client.SetVMCloudInitCustom(
-		context.Background(),
+		WithServiceCredentials(t.Context()),
 		"node1",
 		101,
 		"local",
@@ -212,7 +211,7 @@ func TestEnsureVMCloudInitDrive(t *testing.T) {
 		defer server.Close()
 
 		client := NewHTTPTestClient(server)
-		if err := client.EnsureVMCloudInitDrive(context.Background(), "node1", 101); err != nil {
+		if err := client.EnsureVMCloudInitDrive(WithServiceCredentials(t.Context()), "node1", 101); err != nil {
 			t.Fatalf("EnsureVMCloudInitDrive() error = %v", err)
 		}
 	})
@@ -229,7 +228,7 @@ func TestEnsureVMCloudInitDrive(t *testing.T) {
 		defer server.Close()
 
 		client := NewHTTPTestClient(server)
-		err := client.EnsureVMCloudInitDrive(context.Background(), "node1", 101)
+		err := client.EnsureVMCloudInitDrive(WithServiceCredentials(t.Context()), "node1", 101)
 		if err == nil {
 			t.Fatalf("expected missing cloud-init drive error")
 		}
@@ -249,7 +248,7 @@ func TestGetVMRuntimeStatus(t *testing.T) {
 	defer server.Close()
 
 	client := NewHTTPTestClient(server)
-	status, err := client.GetVMRuntimeStatus(context.Background(), GuestQEMU, "node1", 101)
+	status, err := client.GetVMRuntimeStatus(WithServiceCredentials(t.Context()), GuestQEMU, "node1", 101)
 	if err != nil {
 		t.Fatalf("GetVMRuntimeStatus() error = %v", err)
 	}
@@ -268,7 +267,7 @@ func TestWaitForVMRuntimeStatus(t *testing.T) {
 	defer server.Close()
 
 	client := NewHTTPTestClient(server)
-	if err := client.WaitForVMRuntimeStatus(context.Background(), GuestQEMU, "node1", 101, "running", 3*time.Second); err != nil {
+	if err := client.WaitForVMRuntimeStatus(WithServiceCredentials(t.Context()), GuestQEMU, "node1", 101, "running", 3*time.Second); err != nil {
 		t.Fatalf("WaitForVMRuntimeStatus() error = %v", err)
 	}
 }
@@ -296,7 +295,7 @@ func TestWaitForVMConfigUnlocked(t *testing.T) {
 	defer server.Close()
 
 	client := NewHTTPTestClient(server)
-	if err := client.WaitForVMConfigUnlocked(context.Background(), "node1", 101, 3*time.Second); err != nil {
+	if err := client.WaitForVMConfigUnlocked(WithServiceCredentials(t.Context()), "node1", 101, 3*time.Second); err != nil {
 		t.Fatalf("WaitForVMConfigUnlocked() error = %v", err)
 	}
 
@@ -323,7 +322,7 @@ func TestDeleteVMStopped(t *testing.T) {
 		}))
 		defer server.Close()
 
-		if err := NewHTTPTestClient(server).DeleteVMStopped(context.Background(), GuestQEMU, "node1", 101); err != nil {
+		if err := NewHTTPTestClient(server).DeleteVMStopped(WithServiceCredentials(t.Context()), GuestQEMU, "node1", 101); err != nil {
 			t.Fatalf("DeleteVMStopped() error = %v", err)
 		}
 		if requests != 2 {
@@ -362,7 +361,7 @@ func TestDeleteVMStopped(t *testing.T) {
 		defer server.Close()
 
 		client := NewHTTPTestClient(server)
-		err := client.DeleteVMStopped(context.Background(), GuestQEMU, "node1", 101)
+		err := client.DeleteVMStopped(WithServiceCredentials(t.Context()), GuestQEMU, "node1", 101)
 		if err != nil {
 			t.Fatalf("DeleteVMStopped() error = %v", err)
 		}
@@ -418,7 +417,7 @@ func TestDeleteVMStopped(t *testing.T) {
 		defer server.Close()
 
 		client := NewHTTPTestClient(server)
-		err := client.DeleteVMStopped(context.Background(), GuestQEMU, "node1", 101)
+		err := client.DeleteVMStopped(WithServiceCredentials(t.Context()), GuestQEMU, "node1", 101)
 		if err != nil {
 			t.Fatalf("DeleteVMStopped() error = %v", err)
 		}

@@ -135,28 +135,6 @@ describe("auth-api direct auth mutations", () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
-
-  it("changeOwnPassword() clears the scheduled refresh timer and navigates to login on success", async () => {
-    const assign = vi.fn()
-    vi.stubGlobal("window", {
-      setTimeout: window.setTimeout,
-      clearTimeout: window.clearTimeout,
-      location: { assign, pathname: "/dashboard", search: "", hash: "" },
-    })
-
-    fetchMock.mockResolvedValueOnce(jsonResponse(mockSession))
-    await authApi.login({ username: "alice", password: "secret" })
-    expect(vi.getTimerCount()).toBeGreaterThan(0)
-
-    fetchMock.mockResolvedValueOnce(jsonResponse({}))
-    await authApi.changeOwnPassword({
-      current_password: "old",
-      new_password: "new-password",
-    })
-
-    expect(vi.getTimerCount()).toBe(0)
-    expect(assign).toHaveBeenCalledWith("/login?redirect=%2Fdashboard")
-  })
 })
 
 describe("auth-api refresh/logout serialization", () => {

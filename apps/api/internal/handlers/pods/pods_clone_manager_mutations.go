@@ -311,25 +311,12 @@ func (h *PodsHandler) CreatePublishedPodCloneForPrincipal(c *gin.Context) {
 	}
 	target := principals[0]
 
-	if _, err := q.GetConflictingClonedPodForPrincipalByPodID(c.Request.Context(), database.GetConflictingClonedPodForPrincipalByPodIDParams{
-		PodID:           pod.ID,
-		UserPrincipalID: req.PrincipalID,
-	}); err == nil {
-		progress.Fail("pod already cloned")
-		httpx.WriteRequestError(c, &httpx.RequestError{Status: http.StatusConflict, UserMessage: "pod already cloned"})
-		return
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		progress.Fail("failed to check cloned pod")
-		httpx.WriteLoggedError(c, http.StatusInternalServerError, "failed to check cloned pod", "check conflicting cloned pod for manager clone", err)
-		return
-	}
-
 	displayLabel := target.ExternalID
 	if target.Name != nil && *target.Name != "" {
 		displayLabel = *target.Name
 	}
 
-	folderName, err := managerCloneFolderName(displayLabel)
+	folderName, err := cloneFolderName(displayLabel)
 	if err != nil {
 		progress.Fail(err.Error())
 		httpx.WriteRequestError(c, &httpx.RequestError{Status: http.StatusUnprocessableEntity, UserMessage: err.Error()})

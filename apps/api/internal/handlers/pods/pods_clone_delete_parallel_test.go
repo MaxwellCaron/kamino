@@ -61,7 +61,7 @@ func TestRunBoundedClonedPodVMDeletesRespectsLimit(t *testing.T) {
 
 		done := make(chan error, 1)
 		go func() {
-			done <- runBoundedClonedPodVMDeletes(context.Background(), 2, targets, func(ctx context.Context, node string, vmid int) error {
+			done <- runBoundedClonedPodVMDeletes(podTestUserContext(t), 2, targets, func(ctx context.Context, node string, vmid int) error {
 				current := active.Add(1)
 				for {
 					seen := maxSeen.Load()
@@ -122,7 +122,7 @@ func TestRunBoundedClonedPodVMDeletesAttemptsAllTargetsAfterError(t *testing.T) 
 		{Node: "node1", VMID: 103},
 	}
 
-	err := runBoundedClonedPodVMDeletes(context.Background(), 2, targets, func(ctx context.Context, node string, vmid int) error {
+	err := runBoundedClonedPodVMDeletes(podTestUserContext(t), 2, targets, func(ctx context.Context, node string, vmid int) error {
 		attempted.Store(vmid, true)
 		if vmid == 102 {
 			return errBoom
@@ -151,7 +151,7 @@ func TestRunBoundedClonedPodVMDeletesJoinsErrorsWithTargetContext(t *testing.T) 
 		{Node: "node-b", VMID: 202},
 	}
 
-	err := runBoundedClonedPodVMDeletes(context.Background(), 2, targets, func(ctx context.Context, node string, vmid int) error {
+	err := runBoundedClonedPodVMDeletes(podTestUserContext(t), 2, targets, func(ctx context.Context, node string, vmid int) error {
 		switch vmid {
 		case 201:
 			return errOne
@@ -254,10 +254,10 @@ func TestDeleteClonedPodProxmoxVMsShareGlobalOperationLimitAcrossPods(t *testing
 
 	done := make(chan error, 2)
 	go func() {
-		done <- handler.deleteClonedPodProxmoxVMs(context.Background(), batch1)
+		done <- handler.deleteClonedPodProxmoxVMs(podTestUserContext(t), batch1)
 	}()
 	go func() {
-		done <- handler.deleteClonedPodProxmoxVMs(context.Background(), batch2)
+		done <- handler.deleteClonedPodProxmoxVMs(podTestUserContext(t), batch2)
 	}()
 
 	for i := 0; i < operationLimit; i++ {
@@ -317,7 +317,7 @@ func TestDeleteClonedPodProxmoxVMsShareGlobalOperationLimitAcrossPods(t *testing
 
 func TestRunBoundedClonedPodVMDeletesHandlesNoTargets(t *testing.T) {
 	var calls atomic.Int32
-	err := runBoundedClonedPodVMDeletes(context.Background(), 2, nil, func(ctx context.Context, node string, vmid int) error {
+	err := runBoundedClonedPodVMDeletes(podTestUserContext(t), 2, nil, func(ctx context.Context, node string, vmid int) error {
 		calls.Add(1)
 		return nil
 	})

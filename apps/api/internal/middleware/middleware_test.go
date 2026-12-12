@@ -2,9 +2,11 @@ package middleware
 
 import (
 	"context"
+	"github.com/MaxwellCaron/kamino/internal/proxmox"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/MaxwellCaron/kamino/internal/auth"
 	"github.com/gin-gonic/gin"
@@ -15,8 +17,12 @@ type fakeAccessSessionValidator struct {
 	err error
 }
 
-func (f *fakeAccessSessionValidator) ValidateAccessSession(_ context.Context, _ uuid.UUID, _ uuid.UUID) error {
-	return f.err
+func (f *fakeAccessSessionValidator) ActiveSessionTicket(_ context.Context, _ uuid.UUID, id uuid.UUID) ([]byte, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	svc, _ := auth.NewService("test-secret-at-least-32-characters-long")
+	return svc.SealTicket(id, proxmox.TicketAuthResult{UserID: "alice", Ticket: "PVE:ticket", CSRF: "csrf", IssuedAt: time.Now()})
 }
 
 func newAuthTestEngine(t *testing.T, validator accessSessionValidator) (*gin.Engine, *auth.Service, *bool) {

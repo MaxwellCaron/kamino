@@ -2,7 +2,6 @@ import {
   ComputerIcon,
   Copy02Icon,
   FolderClosedIcon,
-  GitPullRequestIcon,
   Globe02Icon,
   Logout01Icon,
   Moon02Icon,
@@ -16,13 +15,7 @@ import type {
   PodCatalogSummary,
   PublishedPodCatalogEntry,
 } from "@/lib/pods/pod-types"
-import {
-  formatRequestKind,
-  formatRequestPowerAction,
-  formatRequestStatus,
-} from "@/lib/requests/request-presenters"
 import type { ApiPrincipal } from "@/lib/principals/principals-types"
-import type { ApiRequestSummary } from "@/lib/requests/request-types"
 import type { ApiTreeNode } from "@/lib/inventory/inventory-types"
 import type { ApiVNet } from "@/lib/sdn/sdn-types"
 import type { ApplicationPagePath } from "./application-pages"
@@ -32,14 +25,7 @@ import { searchDocs } from "@/lib/documentation/docs-search"
 import { visibleApplicationPages } from "./application-pages"
 
 export type CommandGroupKey =
-  | "account"
-  | "pages"
-  | "docs"
-  | "inventory"
-  | "pods"
-  | "principals"
-  | "network"
-  | "requests"
+  "account" | "pages" | "docs" | "inventory" | "pods" | "principals" | "network"
 
 export type CommandTheme = "light" | "dark" | "system"
 
@@ -67,7 +53,6 @@ export type BuildSiteCommandsActions = {
   navigateToPage: (to: ApplicationPagePath) => void
   navigateToPod: (podSlug: string) => void
   navigateToPublishedPod: (podId: string) => void
-  navigateToRequests: () => void
   navigateToSdn: () => void
   navigateToUsers: () => void
   navigateToGroups: () => void
@@ -78,14 +63,12 @@ export type BuildSiteCommandsParams = {
   actions: BuildSiteCommandsActions
   canAdminister: boolean
   canManage: boolean
-  completedRequests?: Array<ApiRequestSummary>
   groups?: Array<ApiPrincipal>
   inventoryTree?: Array<ApiTreeNode>
   podCatalog?: Array<PodCatalogSummary>
   publishedPods?: Array<PublishedPodCatalogEntry>
   users?: Array<ApiPrincipal>
   vnets?: Array<ApiVNet>
-  pendingRequests?: Array<ApiRequestSummary>
 }
 
 export const groupLabels = {
@@ -96,7 +79,6 @@ export const groupLabels = {
   pods: "Pods",
   principals: "Principals",
   network: "Network",
-  requests: "Requests",
 } as const satisfies Record<CommandGroupKey, string>
 
 export const groupOrder = [
@@ -107,7 +89,6 @@ export const groupOrder = [
   "principals",
   "inventory",
   "network",
-  "requests",
 ] as const satisfies Array<CommandGroupKey>
 
 export type SiteCommandRow = {
@@ -135,15 +116,6 @@ export function buildSiteCommandRows(
   }
 
   return rows
-}
-
-function formatRequestLabel(request: ApiRequestSummary) {
-  const itemName = request.inventory?.item_name
-  if (itemName) {
-    return `${formatRequestKind(request.kind)}: ${itemName}`
-  }
-
-  return formatRequestKind(request.kind)
 }
 
 function runCommand(actions: BuildSiteCommandsActions, action: () => void) {
@@ -404,44 +376,6 @@ function buildAdminCommands({
   return results
 }
 
-function buildRequestCommands({
-  actions,
-  canManage,
-  completedRequests,
-  pendingRequests,
-}: Pick<
-  BuildSiteCommandsParams,
-  "actions" | "canManage" | "completedRequests" | "pendingRequests"
->) {
-  if (!canManage) return []
-
-  const requests = [...(pendingRequests ?? []), ...(completedRequests ?? [])]
-
-  return requests.map((request): SiteCommandResult => {
-    const powerAction = formatRequestPowerAction(
-      request.inventory?.power_action
-    )
-
-    return {
-      id: `request:${request.id}`,
-      group: "requests",
-      icon: GitPullRequestIcon,
-      label: formatRequestLabel(request),
-      subtitle: `${formatRequestStatus(request.status)} · ${request.requester_username}`,
-      keywords: [
-        request.id,
-        request.kind,
-        request.family,
-        request.requester_username,
-        powerAction ?? "",
-        request.inventory?.item_name ?? "",
-        request.inventory?.snapshot_name ?? "",
-      ],
-      onSelect: runCommand(actions, actions.navigateToRequests),
-    }
-  })
-}
-
 export function buildDocsCommandsForQuery(
   query: string,
   access: Pick<BuildSiteCommandsParams, "canAdminister" | "canManage">,
@@ -457,6 +391,5 @@ export function buildSiteCommands(params: BuildSiteCommandsParams) {
     ...buildInventoryCommands(params.inventoryTree ?? [], params.actions),
     ...buildPodCommands(params),
     ...buildAdminCommands(params),
-    ...buildRequestCommands(params),
   ]
 }

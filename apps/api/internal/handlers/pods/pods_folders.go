@@ -3,7 +3,6 @@ package pods
 import (
 	"context"
 	"errors"
-	"log"
 	"slices"
 	"sort"
 	"strings"
@@ -11,7 +10,6 @@ import (
 	"github.com/MaxwellCaron/kamino/database"
 	"github.com/MaxwellCaron/kamino/internal/authorization"
 	"github.com/MaxwellCaron/kamino/internal/inventory"
-	"github.com/MaxwellCaron/kamino/internal/inventory/poolmapping"
 	"github.com/MaxwellCaron/kamino/internal/inventoryops"
 	"github.com/google/uuid"
 )
@@ -122,10 +120,6 @@ func buildPublishPodFolderOptions(
 				}
 				return assignment.SegmentKey
 			}(),
-			Permissions: publishedPodPermissionResponse{
-				AllowMask: defaultPublishedPodVMAllowMask,
-				DenyMask:  0,
-			},
 		})
 	}
 
@@ -215,7 +209,7 @@ func (h *PodsHandler) ensurePodsFolderID(ctx context.Context) (uuid.UUID, error)
 	if !found {
 		return uuid.Nil, errConfiguredPodsFolderMissing
 	}
-	if err := h.Service.SetFolderDescription(ctx, id, inventory.PurposePodsFolderDescription); err != nil {
+	if err := h.Service.Native.EnsureFolder(ctx, id); err != nil {
 		return uuid.Nil, err
 	}
 	return id, nil
@@ -233,68 +227,10 @@ func (h *PodsHandler) ensurePersonalPodsFolderID(ctx context.Context) (uuid.UUID
 	if !found {
 		return uuid.Nil, errConfiguredPersonalPodsFolderMissing
 	}
-	if err := h.Service.SetFolderDescription(ctx, id, inventory.PurposePersonalPodsFolderDescription); err != nil {
+	if err := h.Service.Native.EnsureFolder(ctx, id); err != nil {
 		return uuid.Nil, err
 	}
 	return id, nil
-}
-
-func (h *PodsHandler) EnsurePurposeFolderDescriptions(ctx context.Context) error {
-	syncDescription := func(label string, sync func() error) {
-		if err := sync(); err != nil {
-			log.Printf("Purpose folder description sync for %q failed: %v", label, err)
-		}
-	}
-
-	rows, err := database.New(h.DB).GetAllInventoryItems(ctx)
-	if err != nil {
-		return err
-	}
-	if rootID := poolmapping.FindManagedRootFolderID(rows); rootID != nil {
-		syncDescription(poolmapping.RootFolderName, func() error {
-			return h.Service.SetFolderDescription(ctx, *rootID, inventory.PurposeProxmoxRootFolderDescription)
-		})
-	}
-
-	syncDescription(podsFolderName, func() error {
-		if h.PodsFolderItemID != uuid.Nil {
-			id, found, err := h.resolvePodsFolderID(ctx)
-			if err != nil || !found {
-				return err
-			}
-			return h.Service.SetFolderDescription(ctx, id, inventory.PurposePodsFolderDescription)
-		}
-		id, found, err := h.Service.FindFolderPath(ctx, []string{podsFolderName})
-		if err != nil || !found {
-			return err
-		}
-		return h.Service.SetFolderDescription(ctx, id, inventory.PurposePodsFolderDescription)
-	})
-
-	syncDescription(personalPodsFolderName, func() error {
-		if h.PersonalPodsFolderItemID != uuid.Nil {
-			id, found, err := h.resolvePersonalPodsFolderID(ctx)
-			if err != nil || !found {
-				return err
-			}
-			return h.Service.SetFolderDescription(ctx, id, inventory.PurposePersonalPodsFolderDescription)
-		}
-		id, found, err := h.Service.FindFolderPath(ctx, []string{personalPodsFolderName})
-		if err != nil || !found {
-			return err
-		}
-		return h.Service.SetFolderDescription(ctx, id, inventory.PurposePersonalPodsFolderDescription)
-	})
-
-	syncDescription(inventoryops.TemplatesFolderName, func() error {
-		id, found, err := h.resolveTemplatesFolderID(ctx)
-		if err != nil || !found {
-			return err
-		}
-		return h.Service.SetFolderDescription(ctx, id, inventory.PurposeTemplatesFolderDescription)
-	})
-
-	return nil
 }
 
 func (h *PodsHandler) publishPodFolders(

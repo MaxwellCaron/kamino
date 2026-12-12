@@ -2,13 +2,14 @@ package proxmox
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 )
 
 type VNCProxyResponse struct {
-	Port     string `json:"port"`
-	Ticket   string `json:"ticket"`
-	Password string `json:"password"`
+	Port     json.Number `json:"port"`
+	Ticket   string      `json:"ticket"`
+	Password string      `json:"password"`
 }
 
 // CreateSnapshot creates a snapshot of a guest and waits for the task to complete.

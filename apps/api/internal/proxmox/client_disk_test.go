@@ -1,7 +1,6 @@
 package proxmox
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -91,7 +90,7 @@ func TestVMStorageReady(t *testing.T) {
 			defer server.Close()
 
 			client := newTestClient(server)
-			ready, err := client.VMStorageReady(context.Background(), "node1", 101)
+			ready, err := client.VMStorageReady(WithServiceCredentials(t.Context()), "node1", 101)
 			if tt.wantErr {
 				if err == nil {
 					t.Fatal("expected error, got nil")
@@ -128,7 +127,7 @@ func TestWaitForVMStorageReady(t *testing.T) {
 		defer server.Close()
 
 		client := newTestClient(server)
-		err := client.WaitForVMStorageReady(context.Background(), "node1", 101, 50*time.Millisecond)
+		err := client.WaitForVMStorageReady(WithServiceCredentials(t.Context()), "node1", 101, 50*time.Millisecond)
 		if err == nil {
 			t.Fatal("expected timeout error")
 		}
@@ -150,7 +149,7 @@ func TestWaitForVMStorageReady(t *testing.T) {
 		defer server.Close()
 
 		client := newTestClient(server)
-		err := client.WaitForVMStorageReady(context.Background(), "node1", 101, time.Second)
+		err := client.WaitForVMStorageReady(WithServiceCredentials(t.Context()), "node1", 101, time.Second)
 		if err == nil {
 			t.Fatal("expected API error")
 		}

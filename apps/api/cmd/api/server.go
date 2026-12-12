@@ -4,22 +4,18 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/MaxwellCaron/kamino/internal/principals"
-	"github.com/MaxwellCaron/kamino/internal/principals/activedirectory"
+	"github.com/MaxwellCaron/kamino/internal/principals/proxmoxprincipals"
 	"github.com/MaxwellCaron/kamino/internal/proxmox"
 	"github.com/MaxwellCaron/kamino/internal/proxmoxsync"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type Server struct {
-	Config                 *Config
-	DBPool                 *pgxpool.Pool
-	ProxmoxClient          *proxmox.Client
-	ProxmoxImport          *proxmoxsync.InventoryImporter
-	ADClient               *activedirectory.Client
-	PrincipalProvider      principals.Provider
-	PrincipalAuthenticator principals.Authenticator
-	PrincipalSync          func(context.Context) error
+	Config            *Config
+	DBPool            *pgxpool.Pool
+	ProxmoxClient     *proxmox.Client
+	ProxmoxImport     *proxmoxsync.InventoryImporter
+	PrincipalProvider *proxmoxprincipals.Service
 }
 
 func newServer(config *Config) (*Server, error) {
@@ -56,10 +52,6 @@ func newServer(config *Config) (*Server, error) {
 		ProxmoxImport: pxImport,
 	}
 
-	if err := server.wirePrincipalProvider(); err != nil {
-		dbPool.Close()
-		return nil, err
-	}
-
+	server.PrincipalProvider = proxmoxprincipals.NewService(dbPool, pxClient)
 	return server, nil
 }

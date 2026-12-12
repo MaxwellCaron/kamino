@@ -1,11 +1,6 @@
-import {
-  ManagementPermissionKeys,
-  hasManagementPermission,
-} from "@/lib/auth/management-permissions"
 import { getRouteApi, notFound } from "@tanstack/react-router"
 import { Badge } from "@workspace/ui/components/badge"
 import { FolderIcon } from "@/components/inventory/folder-icon"
-import { FolderPoolDialog } from "./folder-pool-dialog"
 import { InlineErrorAlert } from "@/components/feedback/inline-error-alert"
 import { InventoryFolderContents } from "@/components/inventory/folder/inventory-folder-contents"
 import { InventoryNodeMenu } from "@/components/inventory/actions/inventory-node-menu"
@@ -17,7 +12,6 @@ import { useQuery } from "@tanstack/react-query"
 const folderRouteApi = getRouteApi("/_dashboard/inventory/items/$itemId")
 
 export function InventoryFolderPage() {
-  const { user } = folderRouteApi.useRouteContext()
   const { itemId } = folderRouteApi.useParams()
   const { data: tree, isLoading, error } = useQuery(inventoryTreeQueryOptions)
   const folder = tree ? findInventoryTreeNode(tree, itemId) : null
@@ -64,10 +58,6 @@ export function InventoryFolderPage() {
               )}
             </div>
             <div className="flex flex-wrap items-center justify-end gap-2">
-              {hasManagementPermission(
-                user.management_permissions,
-                ManagementPermissionKeys.administrator
-              ) && <FolderPoolDialog key={folder.id} id={folder.id} />}
               <InventoryNodeMenu
                 itemId={folder.id}
                 data={folder}

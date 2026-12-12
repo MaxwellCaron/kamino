@@ -9,6 +9,7 @@ import (
 	"github.com/MaxwellCaron/kamino/internal/handlers/httpx"
 	"github.com/MaxwellCaron/kamino/internal/handlers/inventoryview"
 	"github.com/MaxwellCaron/kamino/internal/inventory"
+	"github.com/MaxwellCaron/kamino/internal/nativeinventory"
 	"github.com/MaxwellCaron/kamino/internal/podnetwork"
 	"github.com/MaxwellCaron/kamino/internal/proxmox"
 	"github.com/gin-gonic/gin"
@@ -17,6 +18,7 @@ import (
 )
 
 type InventoryHandler struct {
+	Native             *nativeinventory.Service
 	Service            *inventory.Service
 	Notifier           *inventory.Notifier
 	PX                 *proxmox.Client
@@ -40,19 +42,7 @@ func (h *InventoryHandler) GetTree(c *gin.Context) {
 		httpx.WriteLoggedError(c, http.StatusInternalServerError, "failed to fetch inventory", "load inventory tree", err)
 		return
 	}
-	vmItemIDs := make([]uuid.UUID, 0, len(rows))
-	for _, row := range rows {
-		if row.Node != nil {
-			vmItemIDs = append(vmItemIDs, row.ID)
-		}
-	}
-	addressesByItemID, err := h.loadPodVMAddresses(c.Request.Context(), vmItemIDs)
-	if err != nil {
-		httpx.WriteLoggedError(c, http.StatusInternalServerError, "failed to fetch inventory", "load inventory VM addresses", err)
-		return
-	}
-
-	c.JSON(http.StatusOK, inventoryview.BuildTree(rows, addressesByItemID))
+	c.JSON(http.StatusOK, inventoryview.BuildTree(rows, nil))
 }
 
 // GetItem returns a single inventory item with VM details.
@@ -84,90 +74,39 @@ func (h *InventoryHandler) GetItem(c *gin.Context) {
 		return
 	}
 
+	hasVerifiedReference := false
+	if row.Vmid != nil {
+		ctx := c.Request.Context()
+		resource, err := h.Native.Resolve(ctx, id)
+		if err != nil {
+			httpx.WriteLoggedError(c, http.StatusBadGateway, "failed to load guest", "resolve guest", err)
+			return
+		}
+		config, err := h.PX.GetVMConfig(ctx, proxmox.GuestType(*row.GuestType), *row.Node, int(*row.Vmid))
+		if err != nil {
+			writeProviderError(c, err)
+			return
+		}
+		if resource.UpstreamUUID != uuid.Nil {
+			currentIdentity, err := proxmox.ConfigIdentity(proxmox.GuestType(*row.GuestType), config, int(*row.Vmid))
+			if err != nil || currentIdentity != resource.UpstreamUUID {
+				c.JSON(http.StatusConflict, gin.H{"error": "guest identity has changed"})
+				return
+			}
+			hasVerifiedReference = !proxmox.IsVMIDOnlyIdentity(int(*row.Vmid), currentIdentity)
+		}
+		if notes, ok := config["description"].(string); ok {
+			row.Notes = &notes
+		}
+	}
 	item := inventoryview.BuildInventoryItem(row)
-	addressesByItemID, err := h.loadPodVMAddresses(c.Request.Context(), []uuid.UUID{id})
-	if err != nil {
-		httpx.WriteLoggedError(c, http.StatusInternalServerError, "failed to fetch item", "load inventory VM addresses", err)
-		return
+	if hasVerifiedReference && item.VM != nil {
+		addresses, err := h.loadPodVMAddresses(c.Request.Context(), []uuid.UUID{id})
+		if err != nil {
+			httpx.WriteLoggedError(c, http.StatusInternalServerError, "failed to load guest addresses", "load pod addresses", err)
+			return
+		}
+		item.VM.Addresses = addresses[id]
 	}
-	if item.VM != nil {
-		item.VM.Addresses = addressesByItemID[id]
-	}
-
 	c.JSON(http.StatusOK, item)
-}
-
-// GetACL returns the direct ACL entries for an inventory item.
-// GET /api/v1/inventory/items/:id/acl
-func (h *InventoryHandler) GetACL(c *gin.Context) {
-	principalID, ok := httpx.CurrentPrincipalID(c)
-	if !ok {
-		httpx.WriteUnauthorized(c)
-		return
-	}
-
-	id, err := uuid.Parse(c.Param("id"))
-	if err != nil {
-		httpx.WriteInvalidRequest(c, "invalid id")
-		return
-	}
-
-	item, err := h.Service.GetInventoryItemWithPermissions(c.Request.Context(), principalID, id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		c.JSON(http.StatusNotFound, gin.H{"error": "item not found"})
-		return
-	}
-	if err != nil {
-		httpx.WriteLoggedError(c, http.StatusInternalServerError, "failed to fetch ACL", "load inventory item ACL", err)
-		return
-	}
-	if !authorization.Mask(item.AllowedMask).Has(authorization.ManagePermissions) {
-		httpx.WriteForbidden(c)
-		return
-	}
-
-	rows, err := h.Service.ListInventoryACLEntries(c.Request.Context(), id)
-	if err != nil {
-		httpx.WriteLoggedError(c, http.StatusInternalServerError, "failed to fetch ACL", "list inventory ACL entries", err)
-		return
-	}
-	inheritedRows, err := h.Service.ListInheritedInventoryACLEntries(c.Request.Context(), id)
-	if err != nil {
-		httpx.WriteLoggedError(c, http.StatusInternalServerError, "failed to fetch ACL", "list inherited inventory ACL entries", err)
-		return
-	}
-
-	entries := make([]inventoryview.InventoryACLEntry, 0, len(rows))
-	for _, row := range rows {
-		entries = append(entries, inventoryview.InventoryACLEntry{
-			ID:                  row.ID,
-			PrincipalID:         row.PrincipalID,
-			PrincipalType:       string(row.PrincipalType),
-			PrincipalExternalID: row.ExternalID,
-			PrincipalName:       row.Name,
-			Effect:              string(row.Effect),
-			Permissions:         row.Permissions,
-			Immutable:           h.Service.IsProtectedACLPrincipal(row.PrincipalID),
-		})
-	}
-	inheritedEntries := make([]inventoryview.InheritedInventoryACLEntry, 0, len(inheritedRows))
-	for _, row := range inheritedRows {
-		inheritedEntries = append(inheritedEntries, inventoryview.InheritedInventoryACLEntry{
-			ID:                  row.ID,
-			SourceItemID:        row.SourceItemID,
-			SourceItemName:      row.SourceItemName,
-			PrincipalID:         row.PrincipalID,
-			PrincipalType:       string(row.PrincipalType),
-			PrincipalExternalID: row.ExternalID,
-			PrincipalName:       row.Name,
-			Effect:              string(row.Effect),
-			Permissions:         row.Permissions,
-			Immutable:           h.Service.IsProtectedACLPrincipal(row.PrincipalID),
-		})
-	}
-
-	c.JSON(http.StatusOK, inventoryview.InventoryACL{
-		Entries:          entries,
-		InheritedEntries: inheritedEntries,
-	})
 }

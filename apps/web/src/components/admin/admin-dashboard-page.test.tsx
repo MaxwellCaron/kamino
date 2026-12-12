@@ -3,7 +3,6 @@ import { screen, waitFor } from "@testing-library/react"
 import { AdminDashboardPage } from "@/components/admin/admin-dashboard-page"
 import type { ApiClusterUsageHistoryResponse } from "@/lib/admin/admin-metrics-api"
 import type { ApiStorage } from "@/lib/vms/vm-types"
-import type { AuthUser } from "@/lib/auth/auth-types"
 import { renderWithQueryClient } from "@/test/test-utils"
 
 type MockUsageAreaChartProps = {
@@ -17,9 +16,6 @@ const {
   mockUsersQueryFn,
   mockGroupsQueryFn,
   mockInventoryTreeQueryFn,
-  mockPendingSummariesQueryFn,
-  mockPendingRequestCountQueryFn,
-  mockCompletedRequestCountQueryFn,
   mockNodesQueryFn,
   mockStoragesQueryFn,
   mockClusterHistoryQueryFn,
@@ -27,9 +23,6 @@ const {
   mockUsersQueryFn: vi.fn(),
   mockGroupsQueryFn: vi.fn(),
   mockInventoryTreeQueryFn: vi.fn(),
-  mockPendingSummariesQueryFn: vi.fn(),
-  mockPendingRequestCountQueryFn: vi.fn(),
-  mockCompletedRequestCountQueryFn: vi.fn(),
   mockNodesQueryFn: vi.fn(),
   mockStoragesQueryFn: vi.fn(),
   mockClusterHistoryQueryFn: vi.fn(),
@@ -53,27 +46,6 @@ vi.mock("@/lib/inventory/inventory-api", () => ({
   },
 }))
 
-vi.mock("@/lib/requests/requests-api", () => ({
-  requestSummariesQueryOptions: () => ({
-    queryKey: ["requests", "admin", "pending"],
-    queryFn: mockPendingSummariesQueryFn,
-  }),
-  requestSummaryCountQueryOptions: (scope: string) => ({
-    queryKey: ["requests", "admin", scope, "count"],
-    queryFn:
-      scope === "pending"
-        ? mockPendingRequestCountQueryFn
-        : mockCompletedRequestCountQueryFn,
-  }),
-  requestDetailQueryOptions: (requestId: string) => ({
-    queryKey: ["requests", requestId],
-    queryFn: vi.fn(),
-    enabled: !!requestId,
-  }),
-  approveRequest: vi.fn(),
-  denyRequest: vi.fn(),
-}))
-
 vi.mock("@/lib/vms/proxmox-options-api", () => ({
   nodesQueryOptions: {
     queryKey: ["proxmox", "nodes"],
@@ -90,10 +62,6 @@ vi.mock("@/lib/admin/admin-metrics-api", () => ({
     queryKey: ["proxmox", "cluster", "usage-history", timeframe],
     queryFn: mockClusterHistoryQueryFn,
   }),
-}))
-
-vi.mock("@/components/admin/admin-dashboard-pending-requests-card", () => ({
-  AdminDashboardPendingRequestsCard: () => null,
 }))
 
 vi.mock("@/components/admin/admin-dashboard-action-buttons", () => ({
@@ -128,13 +96,6 @@ vi.mock("@/components/admin/admin-shared-storage-table", () => ({
   AdminSharedStorageTable: () => null,
 }))
 
-const testUser: AuthUser = {
-  id: "admin-1",
-  username: "admin",
-  group_count: 0,
-  management_permissions: { grants: ["manager"] },
-}
-
 function createDeferred<T>() {
   let resolve!: (value: T) => void
   let reject!: (reason?: unknown) => void
@@ -149,9 +110,6 @@ function resolveAdminDefaults() {
   mockUsersQueryFn.mockResolvedValue([])
   mockGroupsQueryFn.mockResolvedValue([])
   mockInventoryTreeQueryFn.mockResolvedValue([])
-  mockPendingSummariesQueryFn.mockResolvedValue([])
-  mockPendingRequestCountQueryFn.mockResolvedValue(0)
-  mockCompletedRequestCountQueryFn.mockResolvedValue(0)
   mockNodesQueryFn.mockResolvedValue([
     {
       node: "pve-1",
@@ -175,9 +133,6 @@ describe("AdminDashboardPage", () => {
     mockUsersQueryFn.mockReset()
     mockGroupsQueryFn.mockReset()
     mockInventoryTreeQueryFn.mockReset()
-    mockPendingSummariesQueryFn.mockReset()
-    mockPendingRequestCountQueryFn.mockReset()
-    mockCompletedRequestCountQueryFn.mockReset()
     mockNodesQueryFn.mockReset()
     mockStoragesQueryFn.mockReset()
     mockClusterHistoryQueryFn.mockReset()
@@ -187,7 +142,7 @@ describe("AdminDashboardPage", () => {
   it("mounts the cluster section while principals are still loading", async () => {
     mockUsersQueryFn.mockReturnValue(new Promise(() => {}))
 
-    renderWithQueryClient(<AdminDashboardPage user={testUser} />)
+    renderWithQueryClient(<AdminDashboardPage />)
 
     expect(await screen.findByText("Cluster")).toBeInTheDocument()
   })
@@ -198,7 +153,7 @@ describe("AdminDashboardPage", () => {
     mockStoragesQueryFn.mockReturnValue(storageDeferred.promise)
     mockClusterHistoryQueryFn.mockReturnValue(historyDeferred.promise)
 
-    renderWithQueryClient(<AdminDashboardPage user={testUser} />)
+    renderWithQueryClient(<AdminDashboardPage />)
 
     expect(screen.queryByLabelText("Loading cluster")).not.toBeInTheDocument()
     expect(screen.queryByTestId("usage-cpu")).not.toBeInTheDocument()

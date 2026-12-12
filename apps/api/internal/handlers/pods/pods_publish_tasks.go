@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/MaxwellCaron/kamino/database"
-	"github.com/MaxwellCaron/kamino/internal/authorization"
 	"github.com/MaxwellCaron/kamino/internal/handlers/httpx"
 )
 
@@ -72,20 +71,6 @@ const (
 	publishPodTaskContentMaxLength  = 4096
 	publishPodSortOrderOffset       = 10000
 )
-
-func validatePublishedPodPermissions(permissions publishPodPermissionRequest) error {
-	if permissions.AllowMask < 0 || permissions.DenyMask < 0 {
-		return fmt.Errorf("permission masks must be non-negative")
-	}
-	if permissions.AllowMask&permissions.DenyMask != 0 {
-		return fmt.Errorf("permission masks cannot overlap")
-	}
-	if permissions.AllowMask|permissions.DenyMask > int64(authorization.FullAccessMask) {
-		return fmt.Errorf("permission mask includes unsupported bits")
-	}
-
-	return nil
-}
 
 func parsePublishedPodStatus(status string) (database.PublishedPodStatus, error) {
 	switch database.PublishedPodStatus(strings.TrimSpace(status)) {

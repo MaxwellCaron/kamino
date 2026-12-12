@@ -66,6 +66,8 @@ func ResolveVerifiedVMItem(
 
 	switch {
 	case err == nil:
+	case errors.Is(err, proxmox.ErrVMIdentityNotConfigured), errors.Is(err, proxmox.ErrVMIdentityInvalid), errors.Is(err, proxmox.ErrVMIdentityMismatch):
+		return vmactions.Target{}, &httpx.RequestError{Status: http.StatusConflict, UserMessage: "this operation requires a stable Proxmox guest identity"}
 	case errors.Is(err, pgx.ErrNoRows):
 		return vmactions.Target{}, &httpx.RequestError{
 			Status:      http.StatusNotFound,
@@ -88,6 +90,9 @@ func VerifyVMRecordIdentity(
 	px vmIdentityReader,
 	record authorization.VMRecord,
 ) (vmactions.Target, *httpx.RequestError) {
+	if record.ProviderOnly {
+		return VerifiedVMTargetFromRecord(record), nil
+	}
 	_, err := proxmox.VerifyVMIdentity(ctx, px, proxmox.GuestType(record.GuestType), record.Node, int(record.Vmid), record.UpstreamUUID)
 	switch {
 	case err == nil:

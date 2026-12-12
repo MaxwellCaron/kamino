@@ -4,21 +4,17 @@ import {
   Refresh03Icon,
   StopIcon,
 } from "@hugeicons/core-free-icons"
-import {
-  useSubmitInventoryPowerRequest,
-  useVmPowerAction,
-} from "@/hooks/vms/use-vm-actions"
 import type { ApiBulkVmMutationResponse } from "@/lib/vms/vm-types"
 import type { ApiTreeNodePermissions } from "@/lib/inventory/inventory-types"
 import type { ConfirmConfig } from "@/lib/confirm-dialog"
 import type { IconSvgElement } from "@hugeicons/react"
 import { formatVmReference } from "@/lib/vms/vm-reference"
-import { getInventoryPermissionMode } from "@/lib/inventory/inventory-capabilities"
+import { hasDirectInventoryCapability } from "@/lib/inventory/inventory-capabilities"
 import { showSingleMutationToast } from "@/components/feedback/mutation-progress-toast"
 import { useCallback } from "react"
+import { useVmPowerAction } from "@/hooks/vms/use-vm-actions"
 
 export type VmPowerAction = "start" | "shutdown" | "reboot" | "stop"
-export type VmPowerMode = "direct" | "request"
 
 type PowerIcon = IconSvgElement
 
@@ -27,11 +23,9 @@ type VmPowerActionDefinition = {
   label: string
   icon: PowerIcon
   dialogVariant: NonNullable<ConfirmConfig["variant"]>
-  directDescription: (vmIdentifier: string) => string
-  requestDescription: (vmIdentifier: string) => string
-  directLoading: string
-  directSuccess: string
-  requestLoading: string
+  description: (vmIdentifier: string) => string
+  loading: string
+  success: string
 }
 
 export type VmPowerActionItem = VmPowerActionDefinition & {
@@ -54,61 +48,41 @@ const VM_POWER_ACTION_DEFINITIONS: Array<VmPowerActionDefinition> = [
     label: "Start",
     icon: PlayIcon,
     dialogVariant: "default",
-    directDescription: (vmIdentifier) => `This will power on ${vmIdentifier}.`,
-    requestDescription: (vmIdentifier) =>
-      `Approval required. Powering on ${vmIdentifier} will be added to the queue for review.`,
-    directLoading: "Starting",
-    directSuccess: "started",
-    requestLoading: "start",
+    description: (vmIdentifier) => `This will power on ${vmIdentifier}.`,
+    loading: "Starting",
+    success: "started",
   },
   {
     action: "shutdown",
     label: "Shutdown",
     icon: PowerIcon,
     dialogVariant: "destructive",
-    directDescription: (vmIdentifier) =>
+    description: (vmIdentifier) =>
       `This will send a shutdown signal to ${vmIdentifier}.`,
-    requestDescription: (vmIdentifier) =>
-      `Approval required. Shutting down ${vmIdentifier} will be added to the queue for review.`,
-    directLoading: "Shutting down",
-    directSuccess: "shut down",
-    requestLoading: "shutdown",
+    loading: "Shutting down",
+    success: "shut down",
   },
   {
     action: "reboot",
     label: "Reboot",
     icon: Refresh03Icon,
     dialogVariant: "destructive",
-    directDescription: (vmIdentifier) =>
+    description: (vmIdentifier) =>
       `This will send a reboot signal to ${vmIdentifier}.`,
-    requestDescription: (vmIdentifier) =>
-      `Approval required. Rebooting ${vmIdentifier} will be added to the queue for review.`,
-    directLoading: "Rebooting",
-    directSuccess: "rebooted",
-    requestLoading: "reboot",
+    loading: "Rebooting",
+    success: "rebooted",
   },
   {
     action: "stop",
     label: "Stop",
     icon: StopIcon,
     dialogVariant: "destructive",
-    directDescription: (vmIdentifier) =>
+    description: (vmIdentifier) =>
       `This will immediately stop ${vmIdentifier}.`,
-    requestDescription: (vmIdentifier) =>
-      `Approval required. Stopping ${vmIdentifier} will be added to the queue for review.`,
-    directLoading: "Stopping",
-    directSuccess: "stopped",
-    requestLoading: "stop",
+    loading: "Stopping",
+    success: "stopped",
   },
 ]
-
-function getVmPowerActionsCardDescription(powerMode: VmPowerMode | null) {
-  if (powerMode === "request") {
-    return "Power actions require approval."
-  }
-
-  return "Start, shutdown, reboot, or stop this virtual machine."
-}
 
 function getVmPowerActionDefinition(action: VmPowerAction) {
   return VM_POWER_ACTION_DEFINITIONS.find((item) => item.action === action)!
@@ -138,7 +112,6 @@ function assertSingleItemMutationSucceeded(
 
 function getVmPowerActionConfig(
   action: VmPowerAction,
-  powerMode: VmPowerMode,
   vmid?: number | null,
   vmName?: string | null
 ): Omit<ConfirmConfig, "onConfirm"> {
@@ -148,11 +121,8 @@ function getVmPowerActionConfig(
   return {
     title: definition.label,
     icon: definition.icon,
-    description:
-      powerMode === "direct"
-        ? definition.directDescription(vmIdentifier)
-        : definition.requestDescription(vmIdentifier),
-    actionLabel: powerMode === "direct" ? definition.label : "Submit",
+    description: definition.description(vmIdentifier),
+    actionLabel: definition.label,
     variant: definition.dialogVariant,
   }
 }
@@ -160,7 +130,6 @@ function getVmPowerActionConfig(
 function toastVmPowerAction(
   promise: Promise<unknown>,
   action: VmPowerAction,
-  powerMode: VmPowerMode,
   vmid?: number | null,
   vmName?: string | null
 ) {
@@ -168,16 +137,10 @@ function toastVmPowerAction(
   const vmIdentifier = formatVmReference(vmid, vmName)
 
   showSingleMutationToast({
-    title:
-      powerMode === "direct"
-        ? definition.directLoading
-        : `Submitting ${definition.requestLoading} request`,
+    title: definition.loading,
     name: vmIdentifier,
     promise,
-    successDescription:
-      powerMode === "direct"
-        ? definition.directSuccess
-        : `${definition.label} request submitted`,
+    successDescription: definition.success,
   })
 }
 
@@ -190,10 +153,9 @@ export function useVmPowerActions({
   disabled,
 }: UseVmPowerActionsOptions) {
   const powerAction = useVmPowerAction()
-  const submitPowerRequest = useSubmitInventoryPowerRequest()
-  const powerMode = getInventoryPermissionMode(permissions, "powerVm")
-  const isPending = powerAction.isPending || submitPowerRequest.isPending
-  const isGloballyDisabled = disabled || isPending || powerMode === null
+  const canPower = hasDirectInventoryCapability(permissions, "powerVm")
+  const isPending = powerAction.isPending
+  const isGloballyDisabled = disabled || isPending || !canPower
 
   const actions = VM_POWER_ACTION_DEFINITIONS.map((definition) => {
     const disabledReason = getVmPowerActionDisabledReason(
@@ -210,48 +172,33 @@ export function useVmPowerActions({
 
   const openPowerAction = useCallback(
     (action: VmPowerAction, openConfirm: (config: ConfirmConfig) => void) => {
-      if (powerMode === null) return
+      if (!canPower) return
       if (getVmPowerActionDisabledReason(action, powerStatus)) return
 
       openConfirm({
-        ...getVmPowerActionConfig(action, powerMode, vmid, vmName),
+        ...getVmPowerActionConfig(action, vmid, vmName),
         onConfirm: () => {
-          const promise: Promise<unknown> =
-            powerMode === "direct"
-              ? powerAction
-                  .mutateAsync({ itemIds: [itemId], action })
-                  .then((result) =>
-                    assertSingleItemMutationSucceeded(
-                      result,
-                      `Failed to ${action} ${formatVmReference(vmid, vmName)}`
-                    )
-                  )
-              : submitPowerRequest.mutateAsync({
-                  itemId,
-                  action,
-                })
-
-          toastVmPowerAction(promise, action, powerMode, vmid, vmName)
+          const promise = powerAction
+            .mutateAsync({ itemIds: [itemId], action })
+            .then((result) =>
+              assertSingleItemMutationSucceeded(
+                result,
+                `Failed to ${action} ${formatVmReference(vmid, vmName)}`
+              )
+            )
+          toastVmPowerAction(promise, action, vmid, vmName)
         },
       })
     },
-    [
-      itemId,
-      powerAction,
-      powerMode,
-      powerStatus,
-      submitPowerRequest,
-      vmName,
-      vmid,
-    ]
+    [itemId, powerAction, canPower, powerStatus, vmName, vmid]
   )
 
   return {
     actions,
-    powerMode,
+    canPower,
     isPending,
     isDisabled: isGloballyDisabled,
-    cardDescription: getVmPowerActionsCardDescription(powerMode),
+    cardDescription: "Start, shut down, reboot, or stop this virtual machine.",
     openPowerAction,
   }
 }

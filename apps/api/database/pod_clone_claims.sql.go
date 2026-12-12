@@ -13,54 +13,44 @@ import (
 )
 
 const claimPodClone = `-- name: ClaimPodClone :one
-
-WITH pod_lock AS MATERIALIZED (
-    SELECT pg_advisory_xact_lock(hashtextextended($1::UUID::TEXT, 740020004))
-),
-conflicting_claim AS (
-    SELECT 1
-    FROM pod_clone_claims existing
-    CROSS JOIN pod_lock
+INSERT INTO pod_clone_claims (pod_id, user_principal_id, action, actor_principal_id, related_owner_ids)
+SELECT $1, $2, $3, $4, $5::uuid[]
+WHERE NOT EXISTS (
+    SELECT 1 FROM pod_clone_claims existing
     WHERE existing.pod_id = $1
-      AND (
-          existing.user_principal_id IN (
-              SELECT ep.principal_id::UUID
-              FROM get_user_effective_principals($2) AS ep(principal_id)
-          )
-          OR $2 IN (
-              SELECT ep.principal_id::UUID
-              FROM get_user_effective_principals(existing.user_principal_id) AS ep(principal_id)
-          )
-      )
+      AND (existing.user_principal_id = ANY($5::uuid[])
+           OR $2 = ANY(existing.related_owner_ids))
 )
-INSERT INTO pod_clone_claims (pod_id, user_principal_id, action, actor_principal_id)
-SELECT $1, $2, $3, $4
-FROM pod_lock
-WHERE NOT EXISTS (SELECT 1 FROM conflicting_claim)
-  AND NOT EXISTS (SELECT 1 FROM pod_operations op
-                  WHERE op.scope = 'clone/' || $1::uuid::text || '/' || $2::uuid::text)
+AND NOT EXISTS (SELECT 1 FROM pod_operations op
+                WHERE op.scope = 'clone/' || $1::uuid::text || '/' || $2::uuid::text)
 RETURNING pod_id, user_principal_id, action, actor_principal_id, claimed_at
 `
 
 type ClaimPodCloneParams struct {
-	PodID            uuid.UUID `json:"pod_id"`
-	UserPrincipalID  uuid.UUID `json:"user_principal_id"`
-	Action           string    `json:"action"`
-	ActorPrincipalID uuid.UUID `json:"actor_principal_id"`
+	PodID            uuid.UUID   `json:"pod_id"`
+	UserPrincipalID  uuid.UUID   `json:"user_principal_id"`
+	Action           string      `json:"action"`
+	ActorPrincipalID uuid.UUID   `json:"actor_principal_id"`
+	RelatedOwnerIds  []uuid.UUID `json:"related_owner_ids"`
 }
 
-// ----------------------------------------------------------------------------
-// Pod clone claims
-// Durable serialization boundary for pod clone/reclone/delete operations.
-// ----------------------------------------------------------------------------
-func (q *Queries) ClaimPodClone(ctx context.Context, arg ClaimPodCloneParams) (PodCloneClaims, error) {
+type ClaimPodCloneRow struct {
+	PodID            uuid.UUID          `json:"pod_id"`
+	UserPrincipalID  uuid.UUID          `json:"user_principal_id"`
+	Action           string             `json:"action"`
+	ActorPrincipalID uuid.UUID          `json:"actor_principal_id"`
+	ClaimedAt        pgtype.Timestamptz `json:"claimed_at"`
+}
+
+func (q *Queries) ClaimPodClone(ctx context.Context, arg ClaimPodCloneParams) (ClaimPodCloneRow, error) {
 	row := q.db.QueryRow(ctx, claimPodClone,
 		arg.PodID,
 		arg.UserPrincipalID,
 		arg.Action,
 		arg.ActorPrincipalID,
+		arg.RelatedOwnerIds,
 	)
-	var i PodCloneClaims
+	var i ClaimPodCloneRow
 	err := row.Scan(
 		&i.PodID,
 		&i.UserPrincipalID,
@@ -83,61 +73,35 @@ func (q *Queries) DeleteAllPodCloneClaims(ctx context.Context) (int64, error) {
 	return result.RowsAffected(), nil
 }
 
-const getConflictingClonedPodForPrincipalByPodID = `-- name: GetConflictingClonedPodForPrincipalByPodID :one
-SELECT
-    cp.id,
-    cp.pod_id,
-    cp.user_principal_id,
-    cp.folder_id,
-    cp.network_number,
-    cp.created_at,
-    cp.updated_at
-FROM cloned_pods cp
-WHERE cp.pod_id = $1
-  AND (
-      cp.user_principal_id IN (
-          SELECT ep.principal_id::UUID
-          FROM get_user_effective_principals($2) AS ep(principal_id)
-      )
-      OR $2 IN (
-          SELECT ep.principal_id::UUID
-          FROM get_user_effective_principals(cp.user_principal_id) AS ep(principal_id)
-      )
-  )
-ORDER BY
-    CASE WHEN cp.user_principal_id = $2 THEN 0 ELSE 1 END,
-    cp.created_at DESC
-LIMIT 1
+const lockPodCloneClaims = `-- name: LockPodCloneClaims :exec
+
+SELECT pg_advisory_xact_lock(hashtextextended($1::uuid::text, 740020004))
 `
 
-type GetConflictingClonedPodForPrincipalByPodIDParams struct {
-	PodID           uuid.UUID `json:"pod_id"`
-	UserPrincipalID uuid.UUID `json:"user_principal_id"`
+// ----------------------------------------------------------------------------
+// Pod clone claims
+// Durable serialization boundary for pod clone/reclone/delete operations.
+// ----------------------------------------------------------------------------
+func (q *Queries) LockPodCloneClaims(ctx context.Context, podID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, lockPodCloneClaims, podID)
+	return err
 }
 
-type GetConflictingClonedPodForPrincipalByPodIDRow struct {
-	ID              uuid.UUID          `json:"id"`
-	PodID           uuid.UUID          `json:"pod_id"`
-	UserPrincipalID uuid.UUID          `json:"user_principal_id"`
-	FolderID        uuid.UUID          `json:"folder_id"`
-	NetworkNumber   int32              `json:"network_number"`
-	CreatedAt       pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
+const publishedCloneExistsForOwners = `-- name: PublishedCloneExistsForOwners :one
+SELECT EXISTS (SELECT 1 FROM cloned_pods WHERE pod_id = $1
+               AND user_principal_id = ANY($2::uuid[]))
+`
+
+type PublishedCloneExistsForOwnersParams struct {
+	PodID    uuid.UUID   `json:"pod_id"`
+	OwnerIds []uuid.UUID `json:"owner_ids"`
 }
 
-func (q *Queries) GetConflictingClonedPodForPrincipalByPodID(ctx context.Context, arg GetConflictingClonedPodForPrincipalByPodIDParams) (GetConflictingClonedPodForPrincipalByPodIDRow, error) {
-	row := q.db.QueryRow(ctx, getConflictingClonedPodForPrincipalByPodID, arg.PodID, arg.UserPrincipalID)
-	var i GetConflictingClonedPodForPrincipalByPodIDRow
-	err := row.Scan(
-		&i.ID,
-		&i.PodID,
-		&i.UserPrincipalID,
-		&i.FolderID,
-		&i.NetworkNumber,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
+func (q *Queries) PublishedCloneExistsForOwners(ctx context.Context, arg PublishedCloneExistsForOwnersParams) (bool, error) {
+	row := q.db.QueryRow(ctx, publishedCloneExistsForOwners, arg.PodID, arg.OwnerIds)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const releasePodClone = `-- name: ReleasePodClone :exec

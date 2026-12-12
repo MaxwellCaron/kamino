@@ -5,7 +5,7 @@ import type {
 import { act, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createTestQueryClient, renderWithQueryClient } from "@/test/test-utils"
-import { InventoryPermissionBits } from "@/lib/inventory/inventory-permissions"
+import { InventoryPermissionKeys } from "@/lib/inventory/inventory-permissions"
 import { QueryClientProvider } from "@tanstack/react-query"
 import type { VncConnectionStatus } from "@/lib/vms/console/vnc-types"
 import { VncSessionVisibilityProvider } from "@/components/vms/console/vnc-session-visibility-provider"
@@ -129,11 +129,7 @@ function makeVmNode(
     id,
     name,
     kind: "vm",
-    permissions: {
-      allowed_mask: consoleAllowed ? InventoryPermissionBits.consoleVm : 0,
-      denied_mask: 0,
-      request_mask: 0,
-    },
+    permissions: consoleAllowed ? [InventoryPermissionKeys.consoleVm] : [],
     vm: {
       node: "pve",
       vmid: id === "vm-a" ? 101 : 102,
@@ -239,11 +235,7 @@ describe("VncSessionWorkspace", () => {
           id: "folder-1",
           name: "Folder",
           kind: "folder",
-          permissions: {
-            allowed_mask: 0,
-            denied_mask: 0,
-            request_mask: 0,
-          },
+          permissions: [],
         }
       }
       return undefined
@@ -389,11 +381,7 @@ describe("VncSessionWorkspace", () => {
           id: "folder-1",
           name: "Folder",
           kind: "folder",
-          permissions: {
-            allowed_mask: 0,
-            denied_mask: 0,
-            request_mask: 0,
-          },
+          permissions: [],
         }
       }
       return undefined

@@ -7,8 +7,7 @@ SELECT
     cpu_count,
     memory_mb,
     disk_gb,
-    allow_mask,
-    deny_mask,
+    role_id,
     is_router,
     segment_key,
     host_octet,
@@ -45,10 +44,7 @@ SELECT
     cp.updated_at
 FROM cloned_pods cp
 WHERE cp.pod_id = sqlc.arg(pod_id)
-  AND cp.user_principal_id IN (
-      SELECT ep.principal_id::UUID
-      FROM get_user_effective_principals(sqlc.arg(principal_id)) AS ep(principal_id)
-  )
+  AND cp.user_principal_id = ANY(sqlc.arg(subject_ids)::uuid[])
 ORDER BY
     CASE WHEN cp.user_principal_id = sqlc.arg(principal_id) THEN 0 ELSE 1 END,
     cp.created_at DESC
@@ -72,10 +68,7 @@ LEFT JOIN principal_pod_question_answers answer
   ON answer.principal_id = sqlc.arg(principal_id)
  AND answer.source_question_id = question.id
 WHERE cp.pod_id = ANY(sqlc.arg(column_1)::UUID[])
-  AND cp.user_principal_id IN (
-      SELECT ep.principal_id::UUID
-      FROM get_user_effective_principals(sqlc.arg(principal_id)) AS ep(principal_id)
-  )
+  AND cp.user_principal_id = ANY(sqlc.arg(subject_ids)::uuid[])
 GROUP BY
     cp.id,
     cp.pod_id,
@@ -197,10 +190,7 @@ SELECT
     cp.updated_at
 FROM cloned_pods cp
 WHERE cp.id = sqlc.arg(id)
-  AND cp.user_principal_id IN (
-      SELECT ep.principal_id::UUID
-      FROM get_user_effective_principals(sqlc.arg(principal_id)) AS ep(principal_id)
-  );
+  AND cp.user_principal_id = ANY(sqlc.arg(subject_ids)::uuid[]);
 
 -- name: InsertClonedPod :one
 WITH unavailable AS (

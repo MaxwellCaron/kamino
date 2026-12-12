@@ -3,6 +3,7 @@ package vmactions
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -14,7 +15,7 @@ import (
 
 func TestPodCloneClaimsSecondClaimReportsConflict(t *testing.T) {
 	db := newFakePodCloneClaimsDB()
-	claims := NewPodCloneClaims(db)
+	claims := NewPodCloneClaims(db, db.owners)
 	podID := uuid.New()
 	userID := uuid.New()
 	actorID := uuid.New()
@@ -34,7 +35,7 @@ func TestPodCloneClaimsSecondClaimReportsConflict(t *testing.T) {
 
 func TestPodCloneClaimsReleaseAllowsLaterClaim(t *testing.T) {
 	db := newFakePodCloneClaimsDB()
-	claims := NewPodCloneClaims(db)
+	claims := NewPodCloneClaims(db, db.owners)
 	podID := uuid.New()
 	userID := uuid.New()
 	actorID := uuid.New()
@@ -53,7 +54,7 @@ func TestPodCloneClaimsReleaseAllowsLaterClaim(t *testing.T) {
 
 func TestPodCloneClaimsDifferentUsersDoNotBlockEachOther(t *testing.T) {
 	db := newFakePodCloneClaimsDB()
-	claims := NewPodCloneClaims(db)
+	claims := NewPodCloneClaims(db, db.owners)
 	podID := uuid.New()
 	userA := uuid.New()
 	userB := uuid.New()
@@ -69,7 +70,7 @@ func TestPodCloneClaimsDifferentUsersDoNotBlockEachOther(t *testing.T) {
 
 func TestPodCloneClaimsGroupAndMemberConflictBothWays(t *testing.T) {
 	db := newFakePodCloneClaimsDB()
-	claims := NewPodCloneClaims(db)
+	claims := NewPodCloneClaims(db, db.owners)
 	podID := uuid.New()
 	userID := uuid.New()
 	groupID := uuid.New()
@@ -96,7 +97,7 @@ func TestPodCloneClaimsGroupAndMemberConflictBothWays(t *testing.T) {
 
 func TestPodCloneClaimsClearAllDeletesEveryRow(t *testing.T) {
 	db := newFakePodCloneClaimsDB()
-	claims := NewPodCloneClaims(db)
+	claims := NewPodCloneClaims(db, db.owners)
 	actorID := uuid.New()
 	targets := []struct {
 		podID  uuid.UUID
@@ -133,6 +134,7 @@ type fakePodCloneClaimKey struct {
 }
 
 type fakePodCloneClaimRow struct {
+	related          []uuid.UUID
 	podID            uuid.UUID
 	userPrincipalID  uuid.UUID
 	action           string
@@ -163,8 +165,37 @@ func (f *fakePodCloneClaimsDB) setEffectivePrincipals(principalID uuid.UUID, eff
 	}
 }
 
+func (f *fakePodCloneClaimsDB) owners(_ context.Context, owner uuid.UUID, _ bool) ([]uuid.UUID, error) {
+	ids := []uuid.UUID{owner}
+	for id := range f.effectivePrincipals[owner] {
+		ids = append(ids, id)
+	}
+	return ids, nil
+}
+
+type fakeCloneTx struct {
+	pgx.Tx
+	db *fakePodCloneClaimsDB
+}
+
+func (f *fakePodCloneClaimsDB) Begin(context.Context) (pgx.Tx, error) { return fakeCloneTx{db: f}, nil }
+func (t fakeCloneTx) Rollback(context.Context) error                  { return nil }
+func (t fakeCloneTx) Commit(context.Context) error                    { return nil }
+func (t fakeCloneTx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	return t.db.Exec(ctx, sql, args...)
+}
+func (t fakeCloneTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	return t.db.QueryRow(ctx, sql, args...)
+}
+
+type noCloneRow struct{}
+
+func (noCloneRow) Scan(dest ...any) error { *dest[0].(*bool) = false; return nil }
+
 func (f *fakePodCloneClaimsDB) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 	switch {
+	case strings.Contains(sql, "pg_advisory_xact_lock"):
+		return pgconn.CommandTag{}, nil
 	case strings.Contains(sql, "DELETE FROM pod_clone_claims") && len(args) == 0:
 		f.mu.Lock()
 		deleted := int64(len(f.claims))
@@ -189,6 +220,8 @@ func (f *fakePodCloneClaimsDB) Query(_ context.Context, _ string, _ ...any) (pgx
 
 func (f *fakePodCloneClaimsDB) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
 	switch {
+	case strings.Contains(sql, "PublishedCloneExistsForOwners"):
+		return noCloneRow{}
 	case strings.Contains(sql, "INSERT INTO pod_clone_claims"):
 		podID := args[0].(uuid.UUID)
 		userPrincipalID := args[1].(uuid.UUID)
@@ -198,7 +231,7 @@ func (f *fakePodCloneClaimsDB) QueryRow(_ context.Context, sql string, args ...a
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		key := fakePodCloneClaimKey{podID: podID, userPrincipalID: userPrincipalID}
-		if f.claimConflictsLocked(podID, userPrincipalID) {
+		if f.claimConflictsLocked(podID, userPrincipalID, args[4].([]uuid.UUID)) {
 			return fakePodCloneClaimRowScanner{err: pgx.ErrNoRows}
 		}
 
@@ -207,6 +240,7 @@ func (f *fakePodCloneClaimsDB) QueryRow(_ context.Context, sql string, args ...a
 			userPrincipalID:  userPrincipalID,
 			action:           action,
 			actorPrincipalID: actorID,
+			related:          args[4].([]uuid.UUID),
 		}
 		f.claims[key] = row
 		return fakePodCloneClaimRowScanner{row: row}
@@ -215,26 +249,13 @@ func (f *fakePodCloneClaimsDB) QueryRow(_ context.Context, sql string, args ...a
 	}
 }
 
-func (f *fakePodCloneClaimsDB) claimConflictsLocked(podID, targetPrincipalID uuid.UUID) bool {
-	for key := range f.claims {
-		if key.podID != podID {
-			continue
-		}
-		if key.userPrincipalID == targetPrincipalID ||
-			f.isEffectiveLocked(targetPrincipalID, key.userPrincipalID) ||
-			f.isEffectiveLocked(key.userPrincipalID, targetPrincipalID) {
+func (f *fakePodCloneClaimsDB) claimConflictsLocked(podID, owner uuid.UUID, related []uuid.UUID) bool {
+	for key, row := range f.claims {
+		if key.podID == podID && (slices.Contains(related, key.userPrincipalID) || slices.Contains(row.related, owner)) {
 			return true
 		}
 	}
 	return false
-}
-
-func (f *fakePodCloneClaimsDB) isEffectiveLocked(principalID, effectiveID uuid.UUID) bool {
-	if principalID == effectiveID {
-		return true
-	}
-	_, ok := f.effectivePrincipals[principalID][effectiveID]
-	return ok
 }
 
 type fakePodCloneClaimRowScanner struct {

@@ -221,7 +221,6 @@ export function InventoryDialogsProvider({
           vmid={state.snapshot.currentVmid}
           vmName={state.snapshot.currentName}
           guestType={state.snapshot.guestType}
-          mode={state.snapshot.mode}
           open={true}
           onOpenChange={(open) => {
             if (!open) dispatch({ type: "closeSnapshot" })

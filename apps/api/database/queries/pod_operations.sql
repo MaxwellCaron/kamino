@@ -2,6 +2,9 @@
 INSERT INTO pod_operations (kind, scope, folder_id) VALUES ($1, $2, $3)
 ON CONFLICT (scope) DO NOTHING RETURNING id;
 
+-- name: RecordPodPoolIntent :one
+UPDATE pod_operations SET target_pool = $2 WHERE id = $1 AND NOT needs_review RETURNING id;
+
 -- name: SetPodOperationFolder :exec
 UPDATE pod_operations SET folder_id = $2 WHERE id = $1;
 
@@ -42,16 +45,10 @@ SELECT * FROM pod_operation_vms WHERE operation_id = $1 ORDER BY vmid;
 -- name: ObservePodOperationVM :exec
 UPDATE pod_operation_vms SET observation = $3 WHERE operation_id = $1 AND vmid = $2;
 
--- name: ListPodsWithUnavailableTemplates :many
-SELECT p.id FROM published_pods p
-WHERE p.id = ANY(sqlc.arg(pod_ids)::uuid[])
-AND (NOT EXISTS (SELECT 1 FROM published_pod_vms v WHERE v.pod_id = p.id)
-     OR EXISTS (
-        SELECT 1 FROM published_pod_vms v
-        LEFT JOIN proxmox_vms vm ON vm.inventory_item_id = CASE WHEN v.is_router
-            THEN sqlc.arg(router_template_id)::uuid ELSE v.source_inventory_item_id END
-        WHERE v.pod_id = p.id AND (vm.inventory_item_id IS NULL OR vm.observation_status <> 'present' OR NOT vm.is_template)
-     ));
+-- name: ListPodTemplateReferences :many
+SELECT pod_id, (CASE WHEN is_router THEN sqlc.arg(router_template_id)::uuid ELSE source_inventory_item_id END)::uuid AS item_id
+FROM published_pod_vms
+WHERE pod_id = ANY(sqlc.arg(pod_ids)::uuid[]);
 
 -- name: PodOperationScopeBusy :one
 SELECT EXISTS(SELECT 1 FROM pod_operations WHERE scope = $1);

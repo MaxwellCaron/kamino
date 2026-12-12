@@ -1,40 +1,33 @@
-import {
-  InventoryPermissionBits,
-  InventoryPermissionKeys,
-} from "./inventory-permissions"
 import { describe, expect, it } from "vitest"
+import { InventoryPermissionKeys } from "./inventory-permissions"
 import type { ApiTreeNode } from "./inventory-types"
 import { getInventoryFolderOptions } from "./inventory-tree"
 
 function folderNode(
   id: string,
   name: string,
-  allowedMask: number,
+  permissions: ApiTreeNode["permissions"],
   children: Array<ApiTreeNode> = []
 ): ApiTreeNode {
   return {
     id,
     name,
     kind: "folder",
-    permissions: {
-      allowed_mask: allowedMask,
-      denied_mask: 0,
-      request_mask: 0,
-    },
+    permissions,
     children,
   }
 }
 
-const viewAndCreateMask =
-  InventoryPermissionBits.view | InventoryPermissionBits.createVm
-const viewOnlyMask = InventoryPermissionBits.view
+const viewAndCreatePermissions =
+  [InventoryPermissionKeys.view, InventoryPermissionKeys.createVm]
+const viewOnlyPermissions = [InventoryPermissionKeys.view]
 
 const tree: Array<ApiTreeNode> = [
-  folderNode("root", "Inventory", 0, [
-    folderNode("folder-b", "Bravo", viewOnlyMask),
-    folderNode("folder-a", "Alpha", viewAndCreateMask),
-    folderNode("nested-root", "Nested", viewAndCreateMask, [
-      folderNode("folder-c", "Charlie", viewAndCreateMask),
+  folderNode("root", "Inventory", [], [
+    folderNode("folder-b", "Bravo", viewOnlyPermissions),
+    folderNode("folder-a", "Alpha", viewAndCreatePermissions),
+    folderNode("nested-root", "Nested", viewAndCreatePermissions, [
+      folderNode("folder-c", "Charlie", viewAndCreatePermissions),
     ]),
   ]),
 ]

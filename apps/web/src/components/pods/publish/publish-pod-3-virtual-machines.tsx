@@ -11,19 +11,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@workspace/ui/components/card"
-import {
-  ChevronDownIcon,
-  ChevronRightIcon,
-  ComputerIcon,
-  FolderOpenIcon,
-  InformationCircleIcon,
-  ReloadIcon,
-} from "@hugeicons/core-free-icons"
-import type {
-  ColumnDef,
-  ExpandedState,
-  RowSelectionState,
-} from "@tanstack/react-table"
+import type { ColumnDef, RowSelectionState } from "@tanstack/react-table"
 import {
   Combobox,
   ComboboxContent,
@@ -32,10 +20,11 @@ import {
   ComboboxItem,
   ComboboxList,
 } from "@workspace/ui/components/combobox"
-import type {
-  DraftPrincipal,
-  PermissionState,
-} from "@/lib/inventory/inventory-types"
+import {
+  ComputerIcon,
+  FolderOpenIcon,
+  InformationCircleIcon,
+} from "@hugeicons/core-free-icons"
 import {
   Empty,
   EmptyDescription,
@@ -52,6 +41,13 @@ import {
   FieldLabel,
 } from "@workspace/ui/components/field"
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@workspace/ui/components/select"
+import {
   Table,
   TableBody,
   TableCell,
@@ -66,12 +62,10 @@ import {
   podCloneTargetSupportsProfile,
 } from "@/lib/pods/pod-networking"
 import type { AppTableFeatures } from "@/lib/data-table-types"
-import { Button } from "@workspace/ui/components/button"
 import { Checkbox } from "@workspace/ui/components/checkbox"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { InlineErrorAlert } from "@/components/feedback/inline-error-alert"
 import { Input } from "@workspace/ui/components/input"
-import { PermissionScopeSection } from "@/components/inventory/permissions/permission-scope-section"
 import type { PodCloneTarget } from "@/lib/pods/clone-targets-api"
 import { PodCloneTargetCombobox } from "@/components/pods/pod-clone-target-combobox"
 import type { PublishPodFolder } from "@/lib/pods/publish-pod-api"
@@ -79,11 +73,8 @@ import type { PublishPodFormApi } from "@/hooks/pods/use-publish-pod-form"
 import type { PublishPodFormValues } from "@/lib/pods/publish/publish-pod-form"
 import { PublishPodStepLayout } from "@/components/pods/publish/publish-pod-step-layout"
 import { appTableFeatures } from "@/lib/data-table-types"
-import { createDefaultPublishPodVmPermissions } from "@/lib/pods/publish/publish-pod-form"
-import { getInventoryPermissionDefinitionsByGroup } from "@/lib/inventory/inventory-permissions"
-import { setPermissionState } from "@/lib/inventory/acl-transformers"
-
-const publishVmPermissionGroups = getInventoryPermissionDefinitionsByGroup("vm")
+import { publishRolesQueryOptions } from "@/lib/pods/publish-pod-api"
+import { useQuery } from "@tanstack/react-query"
 
 type PublishPodVM = PublishPodFormValues["virtual_machines"][number]
 type PublishPodVMRow = {
@@ -98,16 +89,6 @@ type PublishPodVirtualMachinesStepProps = {
   podFolders: Array<PublishPodFolder>
   podFoldersError: Error | null
   cloneTargets: Array<PodCloneTarget>
-}
-
-function createEditingVmPrincipal(
-  vm: PublishPodFormValues["virtual_machines"][number]
-): DraftPrincipal {
-  return {
-    principalId: vm.id,
-    principalName: vm.name,
-    self: vm.permissions,
-  }
 }
 
 function validatePublishPodHostOctetOnBlur(value: number | null | undefined) {
@@ -173,13 +154,6 @@ function PublishPodVmHostOctetField({
 type PublishPodVirtualMachinesTableProps = {
   canUpdatePodTemplates: boolean
   form: PublishPodFormApi
-  onPermissionChange: (
-    vm: PublishPodVM,
-    index: number,
-    bit: number,
-    state: PermissionState
-  ) => void
-  onResetPermissions: (vm: PublishPodVM, index: number) => void
   onUpdateVirtualMachinesChange: (vmIds: Array<string>) => void
   updateVirtualMachines: Array<string>
   virtualMachines: Array<PublishPodVM>
@@ -188,13 +162,11 @@ type PublishPodVirtualMachinesTableProps = {
 function PublishPodVirtualMachinesTable({
   canUpdatePodTemplates,
   form,
-  onPermissionChange,
-  onResetPermissions,
   onUpdateVirtualMachinesChange,
   updateVirtualMachines,
   virtualMachines,
 }: PublishPodVirtualMachinesTableProps) {
-  const [expanded, setExpanded] = React.useState<ExpandedState>({})
+  const rolesQuery = useQuery(publishRolesQueryOptions)
   const rows = React.useMemo<Array<PublishPodVMRow>>(
     () => virtualMachines.map((vm, index) => ({ index, vm })),
     [virtualMachines]
@@ -303,42 +275,46 @@ function PublishPodVirtualMachinesTable({
           ),
       },
       {
-        id: "expand",
-        header: () => <div className="text-right">Permissions</div>,
+        id: "role_id",
+        header: "Clone owner role",
         cell: ({ row }) => (
-          <div className="flex justify-end">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              aria-label={`${row.getIsExpanded() ? "Hide" : "Show"} permissions for ${row.original.vm.name}`}
-              onClick={row.getToggleExpandedHandler()}
-            >
-              {row.getIsExpanded() ? (
-                <>
-                  Hide
-                  <HugeiconsIcon
-                    icon={ChevronDownIcon}
-                    data-icon="inline-end"
-                  />
-                </>
-              ) : (
-                <>
-                  Edit
-                  <HugeiconsIcon
-                    icon={ChevronRightIcon}
-                    data-icon="inline-end"
-                  />
-                </>
-              )}
-            </Button>
-          </div>
+          <form.Field name={`virtual_machines[${row.original.index}].role_id`}>
+            {(field) => (
+              <Select
+                value={field.state.value}
+                onValueChange={(role) => field.handleChange(role ?? "")}
+                disabled={rolesQuery.isLoading || !!rolesQuery.error}
+              >
+                <SelectTrigger
+                  aria-label={`Clone owner role for ${row.original.vm.name}`}
+                  size="sm"
+                >
+                  <SelectValue>{field.state.value || "Inherit"}</SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="">Inherit</SelectItem>
+                  {rolesQuery.data?.map((role) => (
+                    <SelectItem key={role.roleid} value={role.roleid}>
+                      {role.roleid}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
+          </form.Field>
         ),
         enableHiding: false,
         enableSorting: false,
       },
     ],
-    [canUpdatePodTemplates, form, updateVirtualMachines]
+    [
+      canUpdatePodTemplates,
+      form,
+      updateVirtualMachines,
+      rolesQuery.data,
+      rolesQuery.isLoading,
+      rolesQuery.error,
+    ]
   )
 
   const table = useTable({
@@ -348,21 +324,24 @@ function PublishPodVirtualMachinesTable({
     enableRowSelection: canUpdatePodTemplates,
     manualPagination: true,
     getRowId: (row) => row.vm.id,
-    getRowCanExpand: () => true,
-    onExpandedChange: setExpanded,
     onRowSelectionChange: (updater) => {
       const nextSelection =
         typeof updater === "function" ? updater(rowSelection) : updater
       onUpdateVirtualMachinesChange(Object.keys(nextSelection))
     },
     state: {
-      expanded,
       rowSelection,
     },
   })
 
   return (
     <div className="overflow-hidden rounded-3xl border">
+      {rolesQuery.error && (
+        <InlineErrorAlert
+          error={rolesQuery.error}
+          fallback="Failed to load Proxmox roles."
+        />
+      )}
       <Table>
         <TableHeader className="bg-muted">
           {table.getHeaderGroups().map((headerGroup) => (
@@ -383,66 +362,16 @@ function PublishPodVirtualMachinesTable({
         <TableBody>
           {table.getRowModel().rows.length ? (
             table.getRowModel().rows.map((row) => (
-              <React.Fragment key={row.id}>
-                <TableRow data-state={row.getIsSelected() && "selected"}>
-                  {row.getVisibleCells().map((cell) => (
-                    <TableCell key={cell.id}>
-                      {flexRender(
-                        cell.column.columnDef.cell,
-                        cell.getContext()
-                      )}
-                    </TableCell>
-                  ))}
-                </TableRow>
-                {row.getIsExpanded() ? (
-                  <TableRow className="hover:bg-transparent">
-                    <TableCell colSpan={columns.length}>
-                      <div className="flex flex-col gap-4 py-2">
-                        <div className="flex flex-wrap items-start justify-between gap-3 px-4 pb-4">
-                          <div className="min-w-0">
-                            <p className="text-lg font-semibold tracking-tight">
-                              Permissions for {row.original.vm.name}
-                            </p>
-                            <p className="text-sm text-muted-foreground">
-                              Choose the default access users receive when they
-                              clone this VM.
-                            </p>
-                          </div>
-                          <Button
-                            type="button"
-                            variant="destructive"
-                            size="sm"
-                            onClick={() =>
-                              onResetPermissions(
-                                row.original.vm,
-                                row.original.index
-                              )
-                            }
-                          >
-                            <HugeiconsIcon
-                              icon={ReloadIcon}
-                              data-icon="inline-start"
-                            />
-                            Reset to defaults
-                          </Button>
-                        </div>
-                        <PermissionScopeSection
-                          onPermissionChange={(bit, state) =>
-                            onPermissionChange(
-                              row.original.vm,
-                              row.original.index,
-                              bit,
-                              state
-                            )
-                          }
-                          permissionGroups={publishVmPermissionGroups}
-                          principal={createEditingVmPrincipal(row.original.vm)}
-                        />
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ) : null}
-              </React.Fragment>
+              <TableRow
+                key={row.id}
+                data-state={row.getIsSelected() && "selected"}
+              >
+                {row.getVisibleCells().map((cell) => (
+                  <TableCell key={cell.id}>
+                    {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                  </TableCell>
+                ))}
+              </TableRow>
             ))
           ) : (
             <TableRow>
@@ -476,42 +405,11 @@ function PublishPodSourceFolderField({
   const [initialPodFolder] = React.useState(() =>
     form.getFieldValue("source_folder")
   )
-  const handleVmPermissionChange = React.useCallback(
-    (_vm: PublishPodVM, vmIndex: number, bit: number, state: PermissionState) =>
-      form.setFieldValue(
-        "virtual_machines",
-        form.getFieldValue("virtual_machines").map((vm, index) =>
-          index === vmIndex
-            ? {
-                ...vm,
-                permissions: setPermissionState(vm.permissions, bit, state),
-              }
-            : vm
-        )
-      ),
-    [form]
-  )
   const handleUpdateVirtualMachinesChange = React.useCallback(
     (vmIds: Array<string>) =>
       form.setFieldValue("update_virtual_machines", vmIds),
     [form]
   )
-  const handleResetVmPermissions = React.useCallback(
-    (_vm: PublishPodVM, vmIndex: number) =>
-      form.setFieldValue(
-        "virtual_machines",
-        form.getFieldValue("virtual_machines").map((vm, index) =>
-          index === vmIndex
-            ? {
-                ...vm,
-                permissions: createDefaultPublishPodVmPermissions(),
-              }
-            : vm
-        )
-      ),
-    [form]
-  )
-
   return (
     <form.Field name="source_folder">
       {(field) => {
@@ -616,8 +514,8 @@ function PublishPodSourceFolderField({
               <div className="flex flex-col gap-1 pt-4">
                 <p className="font-medium">Pod VMs</p>
                 <span className="pb-3 text-muted-foreground">
-                  Default VM access includes view, console, power, and snapshot
-                  actions.
+                  Each cloned VM inherits its pool access unless you assign a
+                  role to its owner.
                 </span>
                 {field.state.value ? (
                   <form.Subscribe
@@ -644,8 +542,6 @@ function PublishPodSourceFolderField({
                         <PublishPodVirtualMachinesTable
                           canUpdatePodTemplates={canUpdatePodTemplates}
                           form={form}
-                          onPermissionChange={handleVmPermissionChange}
-                          onResetPermissions={handleResetVmPermissions}
                           onUpdateVirtualMachinesChange={
                             handleUpdateVirtualMachinesChange
                           }
@@ -768,7 +664,7 @@ export function PublishPodVirtualMachinesStep({
           </CardTitle>
           <CardDescription>
             Choose the Pod Folder, review the included VMs, and adjust their
-            default permissions and optional host octets.
+            clone owner roles and optional host octets.
           </CardDescription>
         </CardHeader>
         <CardContent className="border-t pt-6">

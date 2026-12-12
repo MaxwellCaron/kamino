@@ -51,10 +51,7 @@ export interface PublishedPodVirtualMachine {
   is_router?: boolean
   segment_key?: string | null
   host_octet?: number | null
-  permissions: {
-    allowMask: number
-    denyMask: number
-  }
+  role_id: string
 }
 
 export interface PublishedPodTaskQuestion {

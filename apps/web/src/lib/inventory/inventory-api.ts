@@ -1,8 +1,5 @@
-import type {
-  ApiInventoryAcl,
-  ApiInventoryItem,
-  ApiTreeNode,
-} from "./inventory-types"
+import type { ApiInventoryItem, ApiTreeNode } from "./inventory-types"
+import type { NativeAcl, NativeAclEdit } from "./native-acl"
 import { apiJson, apiVoid } from "@/lib/api/api-json"
 import { inventoryTreeFixtureVmCount } from "./dev/inventory-tree-fixture-config"
 import { shouldRetryApiQuery } from "@/lib/api/api-error"
@@ -32,6 +29,7 @@ async function fetchInventoryTree(): Promise<Array<ApiTreeNode>> {
 export const inventoryTreeQueryOptions = {
   queryKey: ["inventory", "tree"] as const,
   queryFn: fetchInventoryTree,
+  refetchInterval: 30_000,
 }
 
 export function inventoryItemQueryOptions(itemId: string) {
@@ -60,8 +58,8 @@ export function seedInventoryItemCache(
 export function inventoryAclQueryOptions(itemId: string) {
   return {
     queryKey: ["inventory", itemId, "acl"] as const,
-    queryFn: (): Promise<ApiInventoryAcl> =>
-      apiJson<ApiInventoryAcl>(
+    queryFn: (): Promise<NativeAcl> =>
+      apiJson<NativeAcl>(
         `/api/v1/inventory/items/${itemId}/acl`,
         "fetch inventory ACL"
       ),
@@ -69,23 +67,32 @@ export function inventoryAclQueryOptions(itemId: string) {
   }
 }
 
-export async function updateInventoryAcl(params: {
+export function effectiveAclQueryOptions(itemId: string, userid: string) {
+  return {
+    queryKey: ["inventory", itemId, "acl", "effective", userid] as const,
+    queryFn: () =>
+      apiJson<Record<string, number>>(
+        `/api/v1/inventory/items/${itemId}/acl?userid=${encodeURIComponent(userid)}`,
+        "fetch effective Proxmox permissions"
+      ),
+    retry: false,
+  }
+}
+
+export async function updateInventoryAcl({
+  itemId,
+  edit,
+}: {
   itemId: string
-  entries: Array<{
-    principal_id: string
-    effect: "allow" | "deny"
-    permissions: number
-  }>
+  edit: NativeAclEdit
 }): Promise<void> {
   await apiVoid(
-    `/api/v1/inventory/items/${params.itemId}/acl`,
-    "update inventory ACL",
+    `/api/v1/inventory/items/${itemId}/acl`,
+    "update Proxmox permissions",
     {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        entries: params.entries,
-      }),
+      body: JSON.stringify(edit),
     }
   )
 }
@@ -125,7 +132,7 @@ export async function renameFolder(params: {
 }): Promise<void> {
   await apiVoid(
     `/api/v1/inventory/folders/${params.id}/rename`,
-    "rename folder",
+    "update pool description",
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },

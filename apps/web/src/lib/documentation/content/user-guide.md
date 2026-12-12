@@ -96,35 +96,13 @@ finished.
 Personal pods are personalized environments that you can use to create and run VMs.
 
 When your environment provides one, a **Personal Pod** card appears at the
-top of [Pods](/pods). Depending on your permissions and current state, you
+top of the dashboard. Depending on your permissions and current state, you
 can:
 
 - **Open** — jump to your existing personal pod folder in inventory.
 - **Create** — provision a personal folder with a router and reserved
   network when direct creation is allowed.
-- **Request** — submit a personal pod request for manager approval when
-  creation requires approval.
 
-While a personal pod request is pending, the card shows **Request
-submitted** and **Open** stays disabled until the request is resolved.
+## Permissions
 
-## Permissions and requests
-
-Inventory actions on your virtual machines depend on the permissions you
-have been granted, not just what is visible:
-
-| State       | What you see                                                 |
-| ----------- | ------------------------------------------------------------ |
-| Available   | The action runs immediately.                                 |
-| Request     | The action is sent to a manager for approval before it runs. |
-| Unavailable | The action is hidden or disabled.                            |
-
-By default, only power actions (start, shutdown, reset) and snapshot
-actions can be requested; everything else is either directly available or
-unavailable. Console access is shown only when you have been granted
-console access directly. If you cannot start a request for an action, you
-either need direct permission or the action is not requestable.
-
-Track your own requests on the home dashboard. The **Activity** card lists
-pending and completed requests for your account. Open a row to read the
-request detail, including its final status when a manager has reviewed it.
+Proxmox determines which inventory resources you can see and which actions you can run on each resource.

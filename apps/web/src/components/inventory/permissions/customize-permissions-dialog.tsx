@@ -1,126 +1,241 @@
 import {
   AppDialogContent,
+  AppDialogHeaderTabs,
   AppDialogPrimaryButton,
   AppDialogScrollBody,
 } from "@/components/dialogs/app-dialog"
 import { Dialog, DialogFooter } from "@workspace/ui/components/dialog"
-import type {
-  DraftPrincipal,
-  PermissionState,
-} from "../../../lib/inventory/inventory-types"
-import { Search01Icon, Settings01Icon } from "@hugeicons/core-free-icons"
-import { AppEmptyState } from "@/components/feedback/app-empty-state"
-import type { InventoryPermissionSection } from "../../../lib/inventory/inventory-permissions"
-import { PermissionScopeSection } from "@/components/inventory/permissions/permission-scope-section"
-import React from "react"
+import { ItemDescription, ItemGroup } from "@workspace/ui/components/item"
+import type { NativeAcl, RoleAssignments } from "@/lib/inventory/native-acl"
+import { Tabs, TabsContent, TabsTrigger } from "@workspace/ui/components/tabs"
+import {
+  roleDescription,
+  searchPrivilegeSections,
+} from "@/lib/inventory/permission-catalog"
+import { InlineErrorAlert } from "@/components/feedback/inline-error-alert"
+import { PermissionSwitchRow } from "./permission-switch-row"
+import type { PrincipalOption } from "@/lib/inventory/inventory-types"
 import { SearchInputGroup } from "@/components/forms/search-input-group"
+import { Settings01Icon } from "@hugeicons/core-free-icons"
+import { effectiveAclQueryOptions } from "@/lib/inventory/inventory-api"
 import { nestedDialogAnimationClassName } from "@/lib/motion/animate"
-
-type CustomizePermissionsDialogProps = {
-  editingPrincipal: DraftPrincipal | null
-  onSave: () => void
-  onOpenChange: (open: boolean) => void
-  onPermissionChange: (bit: number, state: PermissionState) => void
-  permissionGroups: Array<InventoryPermissionSection>
-  showOverlay?: boolean
-}
+import { useQuery } from "@tanstack/react-query"
+import { useState } from "react"
 
 export function CustomizePermissionsDialog({
-  editingPrincipal,
+  principal,
+  acl,
+  initial,
+  itemId,
+  onClose,
   onSave,
-  onOpenChange,
-  onPermissionChange,
-  permissionGroups,
-  showOverlay = false,
-}: CustomizePermissionsDialogProps) {
-  const [permissionSearch, setPermissionSearch] = React.useState("")
-
-  const normalizedPermissionSearch = permissionSearch.trim().toLocaleLowerCase()
-
-  const filteredPermissionGroups = React.useMemo(() => {
-    if (normalizedPermissionSearch === "") {
-      return permissionGroups
-    }
-
-    return permissionGroups.flatMap((group) => {
-      const permissions = group.permissions.filter((permission) =>
-        [
-          group.key,
-          group.label,
-          permission.key,
-          permission.label,
-          permission.description,
-        ].some((value) =>
-          value.toLocaleLowerCase().includes(normalizedPermissionSearch)
-        )
-      )
-
-      return permissions.length > 0
-        ? [
-            {
-              ...group,
-              permissions,
-            },
-          ]
-        : []
-    })
-  }, [normalizedPermissionSearch, permissionGroups])
-
-  const filteredPermissionCount = React.useMemo(
-    () =>
-      filteredPermissionGroups.reduce(
-        (count, group) => count + group.permissions.length,
-        0
-      ),
-    [filteredPermissionGroups]
+}: {
+  principal: PrincipalOption
+  acl: NativeAcl
+  initial: RoleAssignments
+  itemId: string
+  onClose: () => void
+  onSave: (roles: RoleAssignments) => void
+}) {
+  const [roles, setRoles] = useState(initial)
+  const [search, setSearch] = useState("")
+  const effective = useQuery({
+    ...effectiveAclQueryOptions(itemId, principal.label),
+    enabled: principal.type === "user",
+  })
+  const deny = Object.hasOwn(roles, "NoAccess")
+  const managed = new Set(Object.values(acl.privilege_roles))
+  const nativeRoles = acl.roles.filter(
+    (role) => role.roleid !== "NoAccess" && !managed.has(role.roleid)
   )
-
+  const { sections, count } = searchPrivilegeSections(
+    acl.roles.flatMap((role) => role.privs.split(",").filter(Boolean)),
+    search
+  )
+  const existingRoles = new Set(acl.roles.map((role) => role.roleid))
+  const grants = new Map<string, Array<string>>()
+  for (const role of nativeRoles) {
+    if (!Object.hasOwn(roles, role.roleid)) continue
+    for (const privilege of role.privs.split(",")) {
+      const sources = grants.get(privilege) ?? []
+      sources.push(role.roleid)
+      grants.set(privilege, sources)
+    }
+  }
+  function changeRole(role: string, selected: boolean) {
+    const next = { ...roles }
+    if (selected) next[role] = roles[role] ?? true
+    else delete next[role]
+    setRoles(next)
+  }
   return (
-    <Dialog open={editingPrincipal !== null} onOpenChange={onOpenChange}>
-      <AppDialogContent
-        open={editingPrincipal !== null}
-        icon={Settings01Icon}
-        title="Customize Permissions"
-        description={`Update permissions for ${editingPrincipal?.principalName || "this principal"}.`}
-        showOverlay={showOverlay}
-        className={nestedDialogAnimationClassName}
-      >
-        <SearchInputGroup
-          value={permissionSearch}
-          onValueChange={setPermissionSearch}
-          placeholder="Search permissions..."
-          aria-label="Search permissions"
-          resultCount={filteredPermissionCount}
-        />
-        <AppDialogScrollBody className="-mb-8 px-0">
-          {editingPrincipal ? (
-            filteredPermissionCount > 0 ? (
-              <PermissionScopeSection
-                onPermissionChange={onPermissionChange}
-                permissionGroups={filteredPermissionGroups}
-                principal={editingPrincipal}
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose()
+      }}
+    >
+      <Tabs defaultValue="roles" className="contents">
+        <AppDialogContent
+          open
+          icon={Settings01Icon}
+          showOverlay={false}
+          className={nestedDialogAnimationClassName}
+          headerAfter={
+            <AppDialogHeaderTabs
+              className="h-9 border-0"
+              aria-label="Permission settings"
+            >
+              <TabsTrigger value="roles">Proxmox roles</TabsTrigger>
+              <TabsTrigger value="privileges">
+                Individual permissions
+              </TabsTrigger>
+            </AppDialogHeaderTabs>
+          }
+          title="Customize Permissions"
+          description={`Update permissions for ${principal.label}.`}
+        >
+          <AppDialogScrollBody className="-mb-8 space-y-5 px-4">
+            {deny && (
+              <p className="text-sm text-muted-foreground">
+                Proxmox has a NoAccess assignment for this principal at this
+                path. Remove the direct assignment from the principal list to
+                change access.
+              </p>
+            )}
+            <TabsContent value="roles">
+              {nativeRoles.length ? (
+                <ItemGroup className="divide-y">
+                  {nativeRoles.map((role) => (
+                    <PermissionSwitchRow
+                      key={role.roleid}
+                      label={role.roleid}
+                      description={roleDescription(role)}
+                      checked={Object.hasOwn(roles, role.roleid)}
+                      disabled={deny}
+                      onChange={(checked) => changeRole(role.roleid, checked)}
+                    />
+                  ))}
+                </ItemGroup>
+              ) : (
+                <p>No assignable roles.</p>
+              )}
+            </TabsContent>
+            <TabsContent value="privileges" className="space-y-5">
+              <SearchInputGroup
+                value={search}
+                onValueChange={setSearch}
+                placeholder="Search permissions..."
+                aria-label="Search permissions"
+                resultCount={count}
               />
-            ) : (
-              <div className="px-4">
-                <AppEmptyState
-                  className="border"
-                  icon={Search01Icon}
-                  title="No Matching Permissions"
-                  description="No permissions match your search."
+              {effective.error && (
+                <InlineErrorAlert
+                  error={effective.error}
+                  fallback="Effective access is unavailable."
                 />
-              </div>
-            )
-          ) : null}
-        </AppDialogScrollBody>
-        <DialogFooter>
-          <AppDialogPrimaryButton
-            onClick={onSave}
-            disabled={editingPrincipal?.immutable}
-          >
-            {editingPrincipal?.immutable ? "Protected" : "Save"}
-          </AppDialogPrimaryButton>
-        </DialogFooter>
-      </AppDialogContent>
+              )}
+              {sections.map(
+                ({
+                  label: section,
+                  description: sectionDescription,
+                  subsections,
+                }) => (
+                  <section key={section} className="grid gap-4 border-t pt-4">
+                    <header>
+                      <h3 className="text-base font-semibold">{section}</h3>
+                      <p className="text-xs text-muted-foreground">
+                        {sectionDescription}
+                      </p>
+                    </header>
+                    {subsections.map(
+                      ({
+                        label: subsection,
+                        description: subsectionDescription,
+                        rows,
+                      }) => (
+                        <div key={subsection} className="grid gap-2">
+                          {subsection && (
+                            <div>
+                              <h4 className="text-sm font-medium">
+                                {subsection}
+                              </h4>
+                              <p className="text-xs text-muted-foreground">
+                                {subsectionDescription}
+                              </p>
+                            </div>
+                          )}
+                          <ItemGroup className="divide-y">
+                            {rows.map(({ id: priv, label, description }) => {
+                              const role = acl.privilege_roles[priv]
+                              const direct =
+                                !!role && Object.hasOwn(roles, role)
+                              const external = grants.get(priv) ?? []
+                              const locked =
+                                !role ||
+                                (!acl.can_create_roles &&
+                                  !existingRoles.has(role))
+                              return (
+                                <PermissionSwitchRow
+                                  key={priv}
+                                  label={label}
+                                  title={priv}
+                                  description={description}
+                                  checked={
+                                    !deny && (direct || external.length > 0)
+                                  }
+                                  disabled={
+                                    deny ||
+                                    external.length > 0 ||
+                                    (locked && !direct)
+                                  }
+                                  onChange={(checked) =>
+                                    changeRole(role, checked)
+                                  }
+                                  detail={
+                                    <>
+                                      {external.length > 0 && (
+                                        <ItemDescription>
+                                          Granted by {external.join(", ")}
+                                        </ItemDescription>
+                                      )}
+                                      {effective.data && (
+                                        <ItemDescription>
+                                          Current effective access ·{" "}
+                                          {Object.hasOwn(effective.data, priv)
+                                            ? "Allow"
+                                            : "Deny"}
+                                        </ItemDescription>
+                                      )}
+                                      {locked &&
+                                        !direct &&
+                                        !external.length && (
+                                          <ItemDescription>
+                                            Requires a matching Proxmox role.
+                                          </ItemDescription>
+                                        )}
+                                    </>
+                                  }
+                                />
+                              )
+                            })}
+                          </ItemGroup>
+                        </div>
+                      )
+                    )}
+                  </section>
+                )
+              )}
+              {!count && <p>No matching permissions.</p>}
+            </TabsContent>
+          </AppDialogScrollBody>
+          <DialogFooter>
+            <AppDialogPrimaryButton onClick={() => onSave(roles)}>
+              Save
+            </AppDialogPrimaryButton>
+          </DialogFooter>
+        </AppDialogContent>
+      </Tabs>
     </Dialog>
   )
 }

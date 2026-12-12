@@ -26,7 +26,7 @@ func TestStartVMTaskReturnsWithoutPolling(t *testing.T) {
 	defer server.Close()
 
 	client := NewHTTPTestClient(server)
-	task, err := client.StartVMTask(context.Background(), GuestQEMU, "node1", 101)
+	task, err := client.StartVMTask(WithServiceCredentials(t.Context()), GuestQEMU, "node1", 101)
 	if err != nil {
 		t.Fatalf("StartVMTask() error = %v", err)
 	}
@@ -61,7 +61,7 @@ func TestStartVMWrapperWaitsForTerminalTask(t *testing.T) {
 	defer server.Close()
 
 	client := NewHTTPTestClient(server)
-	if err := client.StartVM(context.Background(), GuestQEMU, "node1", 101); err != nil {
+	if err := client.StartVM(WithServiceCredentials(t.Context()), GuestQEMU, "node1", 101); err != nil {
 		t.Fatalf("StartVM() error = %v", err)
 	}
 	if statusCalls.Load() < 2 {
@@ -81,7 +81,7 @@ func TestPowerTaskMethodsUseActionSpecificPaths(t *testing.T) {
 	defer server.Close()
 
 	client := NewHTTPTestClient(server)
-	ctx := context.Background()
+	ctx := WithServiceCredentials(t.Context())
 	if _, err := client.StartVMTask(ctx, GuestQEMU, "node1", 101); err != nil {
 		t.Fatalf("StartVMTask: %v", err)
 	}
@@ -121,7 +121,7 @@ func TestWaitForTaskPropagatesFailure(t *testing.T) {
 	defer server.Close()
 
 	client := NewHTTPTestClient(server)
-	err := client.WaitForTask(context.Background(), "node1", "UPID:node1:fail")
+	err := client.WaitForTask(WithServiceCredentials(t.Context()), "node1", "UPID:node1:fail")
 	if err == nil {
 		t.Fatal("expected task failure")
 	}
@@ -141,7 +141,7 @@ func TestWaitForTaskHonorsCallerCancellation(t *testing.T) {
 	defer close(block)
 
 	client := NewHTTPTestClient(server)
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	ctx, cancel := context.WithTimeout(WithServiceCredentials(t.Context()), 50*time.Millisecond)
 	defer cancel()
 
 	err := client.WaitForTask(ctx, "node1", "UPID:node1:block")
@@ -157,7 +157,7 @@ func TestStartCloneVMReturnsTaskHandle(t *testing.T) {
 	defer server.Close()
 
 	client := NewHTTPTestClient(server)
-	task, err := client.StartCloneVM(context.Background(), "node1", 100, 200, "clone", false, "")
+	task, err := client.StartCloneVM(WithServiceCredentials(t.Context()), "node1", 100, 200, "clone", false, "")
 	if err != nil {
 		t.Fatalf("StartCloneVM() error = %v", err)
 	}
@@ -195,7 +195,7 @@ func TestConcurrentPowerTasksCanPollTogether(t *testing.T) {
 	client := NewHTTPTestClient(server)
 	done := make(chan error, workers)
 	for range workers {
-		go func() { done <- client.StartVM(context.Background(), GuestQEMU, "node1", 101) }()
+		go func() { done <- client.StartVM(WithServiceCredentials(t.Context()), GuestQEMU, "node1", 101) }()
 	}
 	for range workers {
 		select {

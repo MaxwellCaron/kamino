@@ -6,12 +6,13 @@ import (
 
 	"github.com/MaxwellCaron/kamino/internal/auth"
 	"github.com/MaxwellCaron/kamino/internal/authorization"
+	"github.com/MaxwellCaron/kamino/internal/proxmox"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 )
 
 type accessSessionValidator interface {
-	ValidateAccessSession(context.Context, uuid.UUID, uuid.UUID) error
+	ActiveSessionTicket(context.Context, uuid.UUID, uuid.UUID) ([]byte, error)
 }
 
 // Auth returns a Gin middleware that validates the access token from the
@@ -41,7 +42,13 @@ func Auth(authService *auth.Service, sessionValidator accessSessionValidator) gi
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid or expired token"})
 			return
 		}
-		if err := sessionValidator.ValidateAccessSession(c.Request.Context(), sessionID, userID); err != nil {
+		sealed, err := sessionValidator.ActiveSessionTicket(c.Request.Context(), sessionID, userID)
+		if err != nil {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid or expired session"})
+			return
+		}
+		ticket, err := authService.OpenTicket(userID, sealed)
+		if err != nil || ticket.UserID != claims.Username {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid or expired token"})
 			return
 		}
@@ -52,7 +59,7 @@ func Auth(authService *auth.Service, sessionValidator accessSessionValidator) gi
 		if claims.ExpiresAt != nil {
 			c.Set("accessTokenExpiresAt", claims.ExpiresAt.Time.UTC())
 		}
-		c.Request = c.Request.WithContext(authorization.WithPrincipalCache(c.Request.Context()))
+		c.Request = c.Request.WithContext(authorization.WithPrincipalCache(proxmox.WithUserTicket(c.Request.Context(), sessionID.String(), ticket)))
 		c.Next()
 	}
 }

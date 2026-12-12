@@ -132,7 +132,7 @@ function FolderEditMenuItems({
               icon={PencilEdit01Icon}
               className="text-muted-foreground"
             />
-            Edit
+            Edit Description
           </DropdownMenuItem>
         ) : null}
         {capabilities.managePermissions.visible ? (
@@ -174,7 +174,7 @@ function FolderDeleteMenuItem({
       disabled={disabled}
     >
       <HugeiconsIcon icon={Delete01Icon} />
-      Delete
+      Delete Empty Pool
     </DropdownMenuItem>
   )
 }

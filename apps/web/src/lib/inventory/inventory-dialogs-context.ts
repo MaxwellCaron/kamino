@@ -1,5 +1,4 @@
 import type { ConfirmConfig } from "@/lib/confirm-dialog"
-import type { SnapshotDialogMode } from "@/lib/vms/vm-types"
 import { createContext } from "react"
 
 export type PermissionsDialogConfig = {
@@ -36,7 +35,6 @@ export type SnapshotDialogConfig = {
   currentName?: string
   currentVmid?: number
   guestType?: "qemu" | "lxc"
-  mode?: SnapshotDialogMode
 }
 
 export type CloneDialogConfig = {

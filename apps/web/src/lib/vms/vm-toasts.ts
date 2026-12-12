@@ -65,18 +65,6 @@ export function getCreateSnapshotToastOptions(
   }
 }
 
-export function getSubmitSnapshotRequestToastOptions(
-  promise: Promise<unknown>,
-  snapname: string
-): SingleMutationToastOptions {
-  return {
-    title: "Submitting snapshot request",
-    name: snapname,
-    promise,
-    successDescription: "Submitted",
-  }
-}
-
 export function getRollbackSnapshotToastOptions(
   promise: Promise<unknown>,
   snapname: string
@@ -86,18 +74,6 @@ export function getRollbackSnapshotToastOptions(
     name: snapname,
     promise,
     successDescription: "Rolled back",
-  }
-}
-
-export function getSubmitRollbackRequestToastOptions(
-  promise: Promise<unknown>,
-  snapname: string
-): SingleMutationToastOptions {
-  return {
-    title: "Submitting rollback request",
-    name: snapname,
-    promise,
-    successDescription: "Submitted",
   }
 }
 

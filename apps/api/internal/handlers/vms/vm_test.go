@@ -34,6 +34,7 @@ var _ vmAuthz = (*fakeVMAuthz)(nil)
 // fakeVMProxmox is a minimal, configurable vmProxmox implementation. Methods
 // without a configured function panic so unexpected Proxmox calls fail loudly.
 type fakeVMProxmox struct {
+	guests                   []proxmox.VM
 	saveNotes                func(string) error
 	identity                 *proxmox.VMIdentity
 	identityErr              error
@@ -51,9 +52,8 @@ var _ vmProxmox = (*fakeVMProxmox)(nil)
 // before the handler ever touches them.
 func newVMTestHandler(authz vmAuthz, px vmProxmox) *VMHandler {
 	return &VMHandler{
-		PX:              px,
-		Authz:           authz,
-		TemplateLibrary: &fakeTemplateLibraryReader{},
+		PX:    px,
+		Authz: authz,
 	}
 }
 
@@ -145,7 +145,7 @@ func (f *fakeVMProxmox) GetVMIdentity(ctx context.Context, gt proxmox.GuestType,
 }
 
 func (f *fakeVMProxmox) GetVMs(ctx context.Context) ([]proxmox.VM, error) {
-	panic("fakeVMProxmox: GetVMs not configured for this test")
+	return f.guests, nil
 }
 
 func (f *fakeVMProxmox) RenameVM(ctx context.Context, gt proxmox.GuestType, node string, vmid int, name string) error {
@@ -196,7 +196,7 @@ func (f *fakeVMProxmox) IsVMIDAvailable(ctx context.Context, vmid int) (bool, er
 	panic("fakeVMProxmox: IsVMIDAvailable not configured for this test")
 }
 
-func (f *fakeVMProxmox) CloneVM(ctx context.Context, node string, vmid int, newid int, name string, full bool, target string) error {
+func (f *fakeVMProxmox) CloneVMInPool(ctx context.Context, node string, vmid int, newid int, name string, full bool, target, pool string) error {
 	panic("fakeVMProxmox: CloneVM not configured for this test")
 }
 
@@ -228,45 +228,10 @@ func (f *fakeVMProxmox) DeleteVM(ctx context.Context, gt proxmox.GuestType, node
 	panic("fakeVMProxmox: DeleteVM not configured for this test")
 }
 
-type notesReadback struct {
-	vmImporter
-	read func(uuid.UUID) error
-}
-
-func (r notesReadback) RefreshVM(_ context.Context, id uuid.UUID) error { return r.read(id) }
-
-func TestNotesProviderWriteAndReadbackFailures(t *testing.T) {
-	for _, providerFails := range []bool{false, true} {
-		item, id := uuid.New(), uuid.New()
-		observed := false
-		h := VMHandler{
-			PX: &fakeVMProxmox{identity: &proxmox.VMIdentity{UpstreamUUID: id}, saveNotes: func(notes string) error {
-				if notes != "new notes" {
-					t.Fatalf("unexpected notes %q", notes)
-				}
-				if providerFails {
-					return errors.New("provider rejected update")
-				}
-				return nil
-			}},
-			Authz: &fakeVMAuthz{vmRecord: authorization.VMRecord{InventoryItemID: item, Node: "node1", Vmid: 101, GuestType: "qemu", UpstreamUUID: id}},
-			Importer: notesReadback{read: func(target uuid.UUID) error {
-				if target != item {
-					t.Fatal("wrong item")
-				}
-				observed = true
-				return errors.New("readback unavailable")
-			}},
-			Claims: vmactions.NewClaims(newFakeVMActionClaimsDB()),
-		}
-		r := mountVMItemRoute(http.MethodPut, "/items/:id/vm/notes", uuid.New(), h.UpdateNotes)
-		w := handlertest.DoJSONRequest(r, http.MethodPut, "/items/"+item.String()+"/vm/notes", `{"notes":"new notes"}`)
-		handlertest.AssertStatus(t, w, http.StatusBadGateway)
-		if providerFails == observed {
-			t.Fatalf("providerFails=%v readback=%v", providerFails, observed)
-		}
-		if !providerFails {
-			assertBodyContains(t, w, "Inventory refresh is pending")
-		}
-	}
+func TestProviderNotesWriteFailure(t *testing.T) {
+	item, upstream := uuid.New(), uuid.New()
+	h := VMHandler{PX: &fakeVMProxmox{identity: &proxmox.VMIdentity{UpstreamUUID: upstream}, saveNotes: func(notes string) error { return errors.New("provider rejected update") }}, Authz: &fakeVMAuthz{vmRecord: authorization.VMRecord{InventoryItemID: item, Node: "node1", Vmid: 101, GuestType: "qemu", UpstreamUUID: upstream}}, Claims: vmactions.NewClaims(newFakeVMActionClaimsDB())}
+	r := mountVMItemRoute(http.MethodPut, "/items/:id/vm/notes", uuid.New(), h.UpdateNotes)
+	w := handlertest.DoJSONRequest(r, http.MethodPut, "/items/"+item.String()+"/vm/notes", `{"notes":"new notes"}`)
+	handlertest.AssertStatus(t, w, http.StatusBadGateway)
 }

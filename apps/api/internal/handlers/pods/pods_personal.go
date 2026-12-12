@@ -9,7 +9,6 @@ import (
 	"github.com/MaxwellCaron/kamino/internal/handlers/httpx"
 	"github.com/MaxwellCaron/kamino/internal/personalpods"
 	"github.com/MaxwellCaron/kamino/internal/podnetwork"
-	requestqueue "github.com/MaxwellCaron/kamino/internal/requests"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -24,10 +23,9 @@ type personalPodSummaryResponse struct {
 }
 
 type personalPodStatusResponse struct {
-	Configured       bool                        `json:"configured"`
-	CanCreate        bool                        `json:"can_create"`
-	PersonalPod      *personalPodSummaryResponse `json:"personal_pod"`
-	PendingRequestID *uuid.UUID                  `json:"pending_request_id"`
+	Configured  bool                        `json:"configured"`
+	CanCreate   bool                        `json:"can_create"`
+	PersonalPod *personalPodSummaryResponse `json:"personal_pod"`
 }
 
 type personalPodCreateResponse struct {
@@ -118,25 +116,10 @@ func (h *PodsHandler) GetPersonalPod(c *gin.Context) {
 		return
 	}
 
-	var pendingRequestID *uuid.UUID
-	requestID, err := q.GetPendingRequestByRequesterAndKind(c.Request.Context(), database.GetPendingRequestByRequesterAndKindParams{
-		RequesterPrincipalID: principalID,
-		Kind:                 requestqueue.RequestKindPersonalPodCreate,
-	})
-	switch {
-	case err == nil:
-		pendingRequestID = &requestID
-	case errors.Is(err, pgx.ErrNoRows):
-	default:
-		httpx.WriteLoggedError(c, http.StatusInternalServerError, "failed to load personal pod", "load pending personal pod request", err)
-		return
-	}
-
 	c.JSON(http.StatusOK, personalPodStatusResponse{
-		Configured:       h.PersonalPods.PersonalPodsEnabled(),
-		CanCreate:        canCreate,
-		PersonalPod:      personalPod,
-		PendingRequestID: pendingRequestID,
+		Configured:  h.PersonalPods.PersonalPodsEnabled(),
+		CanCreate:   canCreate,
+		PersonalPod: personalPod,
 	})
 }
 

@@ -1,14 +1,13 @@
 # Manager guide
 
-This guide covers pod development, publishing, catalog management, and
-request review for managers. Administrators have these capabilities too,
+This guide covers pod development, publishing, and catalog management for managers. Administrators have these capabilities too,
 in addition to administrator-only surfaces covered in the Administrator
 guide.
 
 ## Manager capabilities
 
-As a manager you can build and publish pods, manage published pods and
-their clones, and review the request queue. Administrators inherit every
+As a manager you can build and publish pods and manage published pods and
+their clones. Administrators inherit every
 manager capability, so anything below also applies to them.
 
 ## Pod lifecycle
@@ -26,7 +25,7 @@ stages:
    include.
 4. **Review** — confirm before creating.
 
-This creates the pod's inventory folder, assigns permissions on it, and begins
+This creates a Proxmox pool that inherits the parent pool’s ACLs and begins
 preparing the router and selected template virtual machines in the background.
 Provisioning continues asynchronously after you leave the page.
 
@@ -50,7 +49,9 @@ allowing existing clones to function. Publishing uses the source pod folder
 and virtual machine defaults you configured, and can optionally update the
 virtual machines of existing clones when that option is selected.
 
-On the **VMs** stage, you may optionally record a **Host octet** (2–254) for
+On the **VMs** stage, choose a Proxmox role for the owner of each cloned VM. **Inherit** uses pool permissions. An explicit role applies only to that cloned guest.
+
+You can also record a **Host octet** (2–254) for
 each non-router workload VM. Set these to the values you defined when assigning static IPs.
 The clone target initially matches the selected development pod. Changing it
 later affects future clones only; the development pod and existing clones stay
@@ -90,18 +91,3 @@ there), enter an inner VLAN tag from 1–255, and choose a network profile (LAN
 or LAN + DMZ). VMID is optional — leave
 it blank to use the next available ID, or enter a specific available VMID.
 Submit **Clone router** to provision and start the router in that folder.
-
-## Review requests
-
-Open [Requests](/manager/requests) to review what users have asked to do.
-The overview chart summarizes counts by status. The queue has **Pending**
-and **Completed** tabs with search and pagination.
-
-Before deciding, inspect the requester, the requested action, the
-inventory target, and the request's history and status. Approve or deny
-requests individually from the detail dialog or in bulk from the selection
-action bar.
-
-After a request is approved, check whether it executed successfully. Approval
-does not guarantee completion — an approved request can still end in
-execution failure, which the detail dialog surfaces as **Execution Failed**.

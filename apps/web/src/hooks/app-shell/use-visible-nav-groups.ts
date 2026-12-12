@@ -1,6 +1,6 @@
 import {
   canAccessAdmin,
-  canAccessRequestQueue,
+  canAccessManager,
 } from "@/lib/auth/management-permissions"
 import type { AuthUser } from "@/lib/auth/auth-types"
 import type { NavGroup } from "@/lib/app-shell/sidebar"
@@ -8,7 +8,7 @@ import { useMemo } from "react"
 import { visibleApplicationPages } from "@/lib/app-shell/application-pages"
 
 export function useVisibleNavGroups(user: AuthUser): Array<NavGroup> {
-  const canManage = canAccessRequestQueue(user.management_permissions)
+  const canManage = canAccessManager(user.management_permissions)
   const canAdminister = canAccessAdmin(user.management_permissions)
 
   return useMemo(() => {

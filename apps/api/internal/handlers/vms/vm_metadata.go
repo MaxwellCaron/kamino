@@ -84,10 +84,7 @@ func (h *VMHandler) RenameVM(c *gin.Context) {
 			return false
 		}
 
-		if err := h.Importer.RefreshVM(ctx, target.ItemID); err != nil {
-			httpx.WriteLoggedError(c, http.StatusInternalServerError, "vm renamed in Proxmox but failed to refresh inventory metadata", "update inventory name for vm", err)
-			return false
-		}
+		h.Service.NotifyInventoryChanged(ctx, target.ItemID)
 
 		h.Audit.RecordSuccess(ctx, audit.EventParams{
 			ActorPrincipalID: &principalID,
@@ -101,7 +98,7 @@ func (h *VMHandler) RenameVM(c *gin.Context) {
 	})
 }
 
-// UpdateNotes writes the provider description and refreshes its inventory projection.
+// UpdateNotes writes the provider description.
 // PUT /api/v1/inventory/items/:id/vm/notes
 func (h *VMHandler) UpdateNotes(c *gin.Context) {
 	principalID, ok := httpx.CurrentPrincipalID(c)
@@ -140,10 +137,7 @@ func (h *VMHandler) UpdateNotes(c *gin.Context) {
 			httpx.WriteLoggedError(c, http.StatusBadGateway, "failed to update notes in Proxmox", "update vm notes", err)
 			return false
 		}
-		if err := h.Importer.RefreshVM(ctx, target.ItemID); err != nil {
-			httpx.WriteLoggedError(c, http.StatusBadGateway, "Proxmox saved the notes. Inventory refresh is pending.", "refresh vm notes", err)
-			return false
-		}
+		h.Service.NotifyInventoryChanged(ctx, target.ItemID)
 		h.Audit.RecordSuccess(c.Request.Context(), audit.EventParams{
 			ActorPrincipalID: &principalID,
 			ActionKind:       "vm.notes.update",

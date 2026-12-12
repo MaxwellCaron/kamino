@@ -9,12 +9,20 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-type PodCloneClaims struct {
-	db database.DBTX
+var ErrPodAlreadyCloned = errors.New("pod already cloned")
+
+type claimDB interface {
+	database.DBTX
+	Begin(context.Context) (pgx.Tx, error)
 }
 
-func NewPodCloneClaims(db database.DBTX) *PodCloneClaims {
-	return &PodCloneClaims{db: db}
+type PodCloneClaims struct {
+	db     claimDB
+	owners func(context.Context, uuid.UUID, bool) ([]uuid.UUID, error)
+}
+
+func NewPodCloneClaims(db claimDB, owners func(context.Context, uuid.UUID, bool) ([]uuid.UUID, error)) *PodCloneClaims {
+	return &PodCloneClaims{db: db, owners: owners}
 }
 
 func (c *PodCloneClaims) Claim(
@@ -24,7 +32,32 @@ func (c *PodCloneClaims) Claim(
 	action string,
 	actorPrincipalID uuid.UUID,
 ) error {
-	_, err := database.New(c.db).ClaimPodClone(ctx, database.ClaimPodCloneParams{
+	creating := action == "clone"
+	ids, err := c.owners(ctx, userPrincipalID, creating)
+	if err != nil {
+		return err
+	}
+	tx, err := c.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	q := database.New(tx)
+	// In READ COMMITTED, the query following the lock sees the previous claimant's commit.
+	if err := q.LockPodCloneClaims(ctx, podID); err != nil {
+		return err
+	}
+	if creating {
+		exists, err := q.PublishedCloneExistsForOwners(ctx, database.PublishedCloneExistsForOwnersParams{PodID: podID, OwnerIds: ids})
+		if err != nil {
+			return err
+		}
+		if exists {
+			return ErrPodAlreadyCloned
+		}
+	}
+	_, err = q.ClaimPodClone(ctx, database.ClaimPodCloneParams{
+		RelatedOwnerIds:  ids,
 		PodID:            podID,
 		UserPrincipalID:  userPrincipalID,
 		Action:           action,
@@ -32,7 +65,7 @@ func (c *PodCloneClaims) Claim(
 	})
 	switch {
 	case err == nil:
-		return nil
+		return tx.Commit(ctx)
 	case errors.Is(err, pgx.ErrNoRows):
 		return ErrActionInProgress
 	default:

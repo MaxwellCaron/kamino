@@ -14,7 +14,7 @@ import (
 
 const (
 	PurposePodsFolderDescription                 = "Manager-created pod workspaces. Create pods from the Pods area; publish a finished pod to make it available in the catalog."
-	PurposePersonalPodsFolderDescription         = "User-owned personal lab pods. Users request or create their personal pod from the Pods area; Kamino provisions the router and network."
+	PurposePersonalPodsFolderDescription         = "Users create their personal lab from the Pods area. Kamino provisions its router and network."
 	PurposeTemplatesFolderDescription            = "Source templates used when creating pods. Add Proxmox templates here so managers can include them in new pod workspaces."
 	PurposePodVirtualMachinesFolderDescription   = "Working VMs for this pod. Build and test the pod here, then publish it when the workload is ready for others to clone."
 	PurposePublishedPodTemplateFolderDescription = "Prepared template copies for this published pod. Kamino maintains these clones for catalog launches and reclones."
@@ -62,6 +62,9 @@ func (s *Service) CreateFolder(ctx context.Context, parentID uuid.UUID, name str
 		return uuid.Nil, err
 	}
 
+	if s.Native != nil {
+		return s.Native.CreatePool(ctx, parentID, name, nil)
+	}
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return uuid.Nil, err
@@ -197,6 +200,14 @@ func (s *Service) SetFolderDescription(ctx context.Context, id uuid.UUID, descri
 	normalizedDescription, err := NormalizeFolderDescription(&description)
 	if err != nil {
 		return err
+	}
+
+	if s.Native != nil {
+		comment := ""
+		if normalizedDescription != nil {
+			comment = *normalizedDescription
+		}
+		return s.Native.UpdatePoolDescription(ctx, id, comment)
 	}
 
 	tx, err := s.db.Begin(ctx)

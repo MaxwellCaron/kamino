@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"strings"
 	"testing"
+	"time"
 )
 
 func TestAuthenticateTicketPostsWithoutAuthorization(t *testing.T) {
@@ -29,7 +29,7 @@ func TestAuthenticateTicketPostsWithoutAuthorization(t *testing.T) {
 		}
 		form = r.PostForm
 		writeAPIResponse(t, w, http.StatusOK, map[string]any{
-			"username": "alice@ad",
+			"username": "alice@ad", "ticket": "PVE:alice@ad:example", "CSRFPreventionToken": "csrf",
 		})
 	}))
 	defer server.Close()
@@ -62,7 +62,7 @@ func TestAuthenticateTicketPreservesExplicitRealm(t *testing.T) {
 			t.Fatalf("username = %q, want bob@pam", got)
 		}
 		writeAPIResponse(t, w, http.StatusOK, map[string]any{
-			"username": "bob@pam",
+			"username": "bob@pam", "ticket": "PVE:bob@pam:example", "CSRFPreventionToken": "csrf",
 		})
 	}))
 	defer server.Close()
@@ -121,7 +121,7 @@ func TestListAccessUsersAndGroupsDecodeEnvelope(t *testing.T) {
 	defer server.Close()
 
 	client := newTestClient(server)
-	users, err := client.ListAccessUsers(context.Background())
+	users, err := client.ListAccessUsers(WithServiceCredentials(t.Context()))
 	if err != nil {
 		t.Fatalf("ListAccessUsers() error = %v", err)
 	}
@@ -129,18 +129,12 @@ func TestListAccessUsersAndGroupsDecodeEnvelope(t *testing.T) {
 		t.Fatalf("users = %#v", users)
 	}
 
-	groups, err := client.ListAccessGroups(context.Background())
+	groups, err := client.ListAccessGroups(WithServiceCredentials(t.Context()))
 	if err != nil {
 		t.Fatalf("ListAccessGroups() error = %v", err)
 	}
 	if len(groups) != 1 || groups[0].GroupID != "admins" {
 		t.Fatalf("groups = %#v", groups)
-	}
-}
-
-func TestAccessUserPathEscapesRealm(t *testing.T) {
-	if got := accessUserPath("alice@ad"); got != "/api2/json/access/users/alice@ad" {
-		t.Fatalf("accessUserPath() = %q", got)
 	}
 }
 
@@ -173,95 +167,6 @@ func TestParseAccessUsers(t *testing.T) {
 	}
 }
 
-func TestUpdateAccessUserUsesEscapedPath(t *testing.T) {
-	var (
-		path string
-		form url.Values
-	)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		path = r.URL.Path
-		if err := r.ParseForm(); err != nil {
-			t.Fatalf("parse form: %v", err)
-		}
-		form = r.PostForm
-		writeAPIResponse(t, w, http.StatusOK, nil)
-	}))
-	defer server.Close()
-
-	client := newTestClient(server)
-	enabled := true
-	if err := client.UpdateAccessUser(
-		context.Background(),
-		"alice@ad",
-		AccessUserUpdate{Comment: new(""), FirstName: new("A"), LastName: new(""), Enabled: &enabled},
-	); err != nil {
-		t.Fatalf("UpdateAccessUser() error = %v", err)
-	}
-	if !strings.Contains(path, "alice@ad") {
-		t.Fatalf("path = %q, want userid in path", path)
-	}
-	if !form.Has("comment") || form.Get("firstname") != "A" || !form.Has("lastname") {
-		t.Fatalf("missing profile fields: %v", form)
-	}
-	if form.Has("groups") || form.Has("append") {
-		t.Fatalf("ordinary user update unexpectedly changed groups: %v", form)
-	}
-}
-
-func TestAddAccessUserGroupsUsesAppendSemantics(t *testing.T) {
-	var form url.Values
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if err := r.ParseForm(); err != nil {
-			t.Fatalf("parse form: %v", err)
-		}
-		form = r.PostForm
-		writeAPIResponse(t, w, http.StatusOK, nil)
-	}))
-	defer server.Close()
-
-	client := newTestClient(server)
-	if err := client.AddAccessUserGroups(
-		context.Background(),
-		"alice@ad",
-		[]string{"admins", "operators"},
-	); err != nil {
-		t.Fatalf("AddAccessUserGroups() error = %v", err)
-	}
-	if got := form.Get("groups"); got != "admins,operators" {
-		t.Fatalf("groups form value = %q, want admins,operators", got)
-	}
-	if got := form.Get("append"); got != "1" {
-		t.Fatalf("append form value = %q, want 1", got)
-	}
-}
-
-func TestSetAccessUserGroupsUsesReplacementSemantics(t *testing.T) {
-	var form url.Values
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if err := r.ParseForm(); err != nil {
-			t.Fatalf("parse form: %v", err)
-		}
-		form = r.PostForm
-		writeAPIResponse(t, w, http.StatusOK, nil)
-	}))
-	defer server.Close()
-
-	client := newTestClient(server)
-	if err := client.SetAccessUserGroups(
-		context.Background(),
-		"alice@ad",
-		[]string{"operators"},
-	); err != nil {
-		t.Fatalf("SetAccessUserGroups() error = %v", err)
-	}
-	if got := form.Get("groups"); got != "operators" {
-		t.Fatalf("groups form value = %q, want operators", got)
-	}
-	if form.Has("append") {
-		t.Fatalf("append form value = %q, want omitted", form.Get("append"))
-	}
-}
-
 func TestAuthenticateTicketRejectsCredentialsEvenWithTruncatedErrorBody(t *testing.T) {
 	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -274,6 +179,44 @@ func TestAuthenticateTicketRejectsCredentialsEvenWithTruncatedErrorBody(t *testi
 		server.Close()
 		if !errors.Is(err, ErrInvalidCredentials) {
 			t.Fatalf("status %d: got %v, want invalid credentials", status, err)
+		}
+	}
+}
+
+func TestUserTicketHeadersAreExclusiveAndExpire(t *testing.T) {
+	c := NewClient("http://localhost", "bot@pve!worker", "service-secret", false, nil)
+	// Losing request context must fail before either transport path attempts a network request.
+	if _, err := c.GetVMs(t.Context()); !errors.Is(err, ErrCredentialsRequired) {
+		t.Fatalf("unscoped client request: %v", err)
+	}
+	if _, err := c.IsVMIDAvailable(t.Context(), 101); !errors.Is(err, ErrCredentialsRequired) {
+		t.Fatalf("unscoped VMID request: %v", err)
+	}
+	if headers := (http.Header{}); c.SetAuthHeaders(WithServiceCredentials(t.Context()), http.MethodGet, headers) != nil || headers.Get("Authorization") != "PVEAPIToken=bot@pve!worker=service-secret" {
+		t.Fatal("missing background service credential")
+	}
+	ticket := TicketAuthResult{UserID: "alice@ad", Ticket: "PVE:alice@ad:signed", CSRF: "csrf", IssuedAt: time.Now()}
+	for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodDelete} {
+		ctx := WithUserTicket(t.Context(), "session", ticket)
+		h := http.Header{"Authorization": []string{"stale-service-token"}}
+		if err := c.SetAuthHeaders(ctx, method, h); err != nil {
+			t.Fatal(err)
+		}
+		if SessionCacheKey(ctx) != "session" || h.Get("Authorization") != "" || h.Get("Cookie") != "PVEAuthCookie="+ticket.Ticket {
+			t.Fatal("wrong user credential or cache scope")
+		}
+		if (method != http.MethodGet) != (h.Get("CSRFPreventionToken") == ticket.CSRF) {
+			t.Error("wrong CSRF header for", method)
+		}
+	}
+	expired := ticket
+	expired.IssuedAt = time.Now().Add(-TicketLifetime)
+	partial := ticket
+	partial.NeedTFA = true
+	for _, invalid := range []TicketAuthResult{expired, partial, {}} {
+		headers := http.Header{}
+		if err := c.SetAuthHeaders(WithUserTicket(t.Context(), "s", invalid), http.MethodGet, headers); err == nil || len(headers) > 0 {
+			t.Fatal("invalid ticket used provider credentials")
 		}
 	}
 }

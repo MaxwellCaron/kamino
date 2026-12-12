@@ -43,7 +43,7 @@ function VmPowerMenuItems({
   onAction: (config: ConfirmConfig) => void
   powerActions: VmPowerActions
 }) {
-  if (powerActions.powerMode === null) return null
+  if (!powerActions.canPower) return null
 
   return (
     <>
@@ -87,11 +87,10 @@ function VmActionMenuItems({
   disabled?: boolean
   onClone: () => void
   onMigrate: () => void
-  onSnapshot: (mode: "direct" | "request") => void
+  onSnapshot: () => void
   onTemplatize: () => void
 }) {
   if (!capabilities.hasActionItems) return null
-  const snapshotMode = capabilities.snapshot.mode
 
   return (
     <>
@@ -112,11 +111,8 @@ function VmActionMenuItems({
             Migrate
           </DropdownMenuItem>
         ) : null}
-        {capabilities.snapshot.visible && snapshotMode ? (
-          <DropdownMenuItem
-            onClick={() => onSnapshot(snapshotMode)}
-            disabled={disabled}
-          >
+        {capabilities.snapshot.visible ? (
+          <DropdownMenuItem onClick={onSnapshot} disabled={disabled}>
             <HugeiconsIcon
               icon={Camera01Icon}
               className="text-muted-foreground"
@@ -243,7 +239,7 @@ export function VmMenuItems({
   guestType?: "qemu" | "lxc"
   onAction: (config: ConfirmConfig) => void
   onManagePermissions: () => void
-  onSnapshot: (mode: "direct" | "request") => void
+  onSnapshot: () => void
   onClone: () => void
   onMigrate: () => void
   onRename: () => void
@@ -263,7 +259,7 @@ export function VmMenuItems({
   })
   const capabilities = getVmCapabilities(permissions, { guestType })
   const hasItemsAfterGeneral =
-    powerActions.powerMode !== null ||
+    powerActions.canPower ||
     capabilities.hasActionItems ||
     capabilities.hasEditItems ||
     capabilities.delete.visible

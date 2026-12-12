@@ -16,6 +16,8 @@ func lxcUpstreamUUID(vmid int) uuid.UUID {
 	return uuid.NewSHA1(lxcUUIDNamespace, fmt.Appendf(nil, "lxc/%d", vmid))
 }
 
+func IsVMIDOnlyIdentity(vmid int, id uuid.UUID) bool { return id == lxcUpstreamUUID(vmid) }
+
 var containerUIDPattern = regexp.MustCompile(`^[a-z2-7]{20}$`)
 
 func containerIdentity(meta string, vmid int) (uuid.UUID, bool, error) {

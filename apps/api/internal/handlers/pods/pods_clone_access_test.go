@@ -65,7 +65,7 @@ func TestDeleteClonedPodProxmoxVMDeletesStoppedVMAndReleasesSlot(t *testing.T) {
 	defer server.Close()
 
 	handler := newDeleteTestHandler(proxmox.NewHTTPTestClient(server), 1)
-	if err := handler.deleteClonedPodProxmoxVM(context.Background(), testDeleteNode, testDeleteVMID); err != nil {
+	if err := handler.deleteClonedPodProxmoxVM(podTestUserContext(t), testDeleteNode, testDeleteVMID); err != nil {
 		t.Fatalf("deleteClonedPodProxmoxVM() error = %v", err)
 	}
 
@@ -85,7 +85,7 @@ func TestDeleteClonedPodProxmoxVMDeletesStoppedVMAndReleasesSlot(t *testing.T) {
 		}
 	}
 
-	acquireCtx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	acquireCtx, cancel := context.WithTimeout(podTestUserContext(t), 500*time.Millisecond)
 	defer cancel()
 	release, err := handler.Actions.AcquireOperationSlot(acquireCtx)
 	if err != nil {
@@ -126,7 +126,7 @@ func TestDeleteClonedPodProxmoxVMStopsRunningVMAndRetriesDelete(t *testing.T) {
 	defer server.Close()
 
 	handler := newDeleteTestHandler(proxmox.NewHTTPTestClient(server), 1)
-	if err := handler.deleteClonedPodProxmoxVM(context.Background(), testDeleteNode, testDeleteVMID); err != nil {
+	if err := handler.deleteClonedPodProxmoxVM(podTestUserContext(t), testDeleteNode, testDeleteVMID); err != nil {
 		t.Fatalf("deleteClonedPodProxmoxVM() error = %v", err)
 	}
 
@@ -173,7 +173,7 @@ func TestDeleteClonedPodProxmoxVMMissingVMIsSuccess(t *testing.T) {
 	defer server.Close()
 
 	handler := newDeleteTestHandler(proxmox.NewHTTPTestClient(server), 1)
-	if err := handler.deleteClonedPodProxmoxVM(context.Background(), testDeleteNode, testDeleteVMID); err != nil {
+	if err := handler.deleteClonedPodProxmoxVM(podTestUserContext(t), testDeleteNode, testDeleteVMID); err != nil {
 		t.Fatalf("deleteClonedPodProxmoxVM() error = %v", err)
 	}
 
@@ -195,7 +195,7 @@ func TestDeleteClonedPodProxmoxVMCanceledAcquireMakesNoRequest(t *testing.T) {
 	defer server.Close()
 
 	handler := newDeleteTestHandler(proxmox.NewHTTPTestClient(server), 1)
-	holdCtx, holdCancel := context.WithCancel(context.Background())
+	holdCtx, holdCancel := context.WithCancel(podTestUserContext(t))
 	defer holdCancel()
 
 	release, err := handler.Actions.AcquireOperationSlot(holdCtx)
@@ -204,7 +204,7 @@ func TestDeleteClonedPodProxmoxVMCanceledAcquireMakesNoRequest(t *testing.T) {
 	}
 	defer release()
 
-	waitCtx, cancel := context.WithCancel(context.Background())
+	waitCtx, cancel := context.WithCancel(podTestUserContext(t))
 	cancel()
 
 	err = handler.deleteClonedPodProxmoxVM(waitCtx, testDeleteNode, testDeleteVMID)
@@ -235,12 +235,12 @@ func TestDeleteClonedPodProxmoxVMReleasesSlotAfterError(t *testing.T) {
 	defer server.Close()
 
 	handler := newDeleteTestHandler(proxmox.NewHTTPTestClient(server), 1)
-	err := handler.deleteClonedPodProxmoxVM(context.Background(), testDeleteNode, testDeleteVMID)
+	err := handler.deleteClonedPodProxmoxVM(podTestUserContext(t), testDeleteNode, testDeleteVMID)
 	if err == nil {
 		t.Fatal("expected delete error")
 	}
 
-	acquireCtx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	acquireCtx, cancel := context.WithTimeout(podTestUserContext(t), 500*time.Millisecond)
 	defer cancel()
 	release, acquireErr := handler.Actions.AcquireOperationSlot(acquireCtx)
 	if acquireErr != nil {

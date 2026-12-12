@@ -1,9 +1,11 @@
 package handlertest
 
 import (
+	"github.com/MaxwellCaron/kamino/internal/proxmox"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -38,8 +40,11 @@ func AssertStatus(t *testing.T, w *httptest.ResponseRecorder, want int) {
 }
 
 func WithPrincipal(principalID uuid.UUID) gin.HandlerFunc {
+	sessionID := uuid.New()
 	return func(c *gin.Context) {
 		c.Set("userID", principalID)
+		c.Set("sessionID", sessionID)
+		c.Request = c.Request.WithContext(proxmox.WithUserTicket(c.Request.Context(), sessionID.String(), proxmox.TicketAuthResult{UserID: "test@pve", Ticket: "PVE:test@pve:ticket", CSRF: "csrf", IssuedAt: time.Now()}))
 		c.Next()
 	}
 }

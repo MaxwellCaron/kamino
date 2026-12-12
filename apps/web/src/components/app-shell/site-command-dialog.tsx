@@ -11,7 +11,7 @@ import {
 } from "../../lib/app-shell/site-command-index"
 import {
   canAccessAdmin,
-  canAccessRequestQueue,
+  canAccessManager,
 } from "@/lib/auth/management-permissions"
 import {
   groupsQueryOptions,
@@ -29,7 +29,6 @@ import { SiteCommandMenu } from "./site-command-menu"
 import { authSessionQueryOptions } from "@/lib/auth/auth-queries"
 import { inventoryTreeQueryOptions } from "@/lib/inventory/inventory-api"
 import { logout } from "@/lib/auth/auth-session"
-import { requestSummariesQueryOptions } from "@/lib/requests/requests-api"
 import { toast } from "sonner"
 import { useOptionalInventoryTreeNavigationContext } from "@/hooks/inventory/tree/use-inventory-tree-context"
 import { useTheme } from "@workspace/ui/components/theme-provider"
@@ -43,8 +42,6 @@ type SiteCommandIndexState = {
     inventory: boolean
     podCatalog: boolean
     publishedPods: boolean
-    pendingRequests: boolean
-    completedRequests: boolean
     users: boolean
     groups: boolean
     vnets: boolean
@@ -62,10 +59,7 @@ function getSiteCommandIndexState({
     loading.session ||
     loading.inventory ||
     loading.podCatalog ||
-    (canManage &&
-      (loading.publishedPods ||
-        loading.pendingRequests ||
-        loading.completedRequests)) ||
+    (canManage && loading.publishedPods) ||
     (canAdminister && (loading.users || loading.groups || loading.vnets))
 
   return {
@@ -104,7 +98,7 @@ export function SiteCommandDialog({
     isLoading: isSessionLoading,
   } = useQuery(authSessionQueryOptions)
   const user = sessionData?.user
-  const canManage = canAccessRequestQueue(user?.management_permissions)
+  const canManage = canAccessManager(user?.management_permissions)
   const canAdminister = canAccessAdmin(user?.management_permissions)
 
   const {
@@ -149,22 +143,6 @@ export function SiteCommandDialog({
     ...vnetsQueryOptions,
     enabled: canAdminister,
   })
-  const {
-    data: pendingRequests,
-    isError: isPendingRequestsError,
-    isLoading: isPendingRequestsLoading,
-  } = useQuery({
-    ...requestSummariesQueryOptions("pending"),
-    enabled: canManage,
-  })
-  const {
-    data: completedRequests,
-    isError: isCompletedRequestsError,
-    isLoading: isCompletedRequestsLoading,
-  } = useQuery({
-    ...requestSummariesQueryOptions("completed"),
-    enabled: canManage,
-  })
 
   const close = useCallback(() => onOpenChange(false), [onOpenChange])
 
@@ -195,7 +173,6 @@ export function SiteCommandDialog({
           to: "/pods/publish",
           search: { podId },
         }),
-      navigateToRequests: () => navigate({ to: "/manager/requests" }),
       navigateToSdn: () => navigate({ to: "/admin/sdn" }),
       navigateToUsers: () => navigate({ to: "/admin/principals/users" }),
       setTheme,
@@ -210,10 +187,8 @@ export function SiteCommandDialog({
       actions: commandActions,
       canAdminister,
       canManage,
-      completedRequests,
       groups,
       inventoryTree,
-      pendingRequests,
       podCatalog,
       publishedPods,
       users,
@@ -223,10 +198,8 @@ export function SiteCommandDialog({
     canAdminister,
     canManage,
     commandActions,
-    completedRequests,
     groups,
     inventoryTree,
-    pendingRequests,
     podCatalog,
     publishedPods,
     sessionData,
@@ -278,8 +251,6 @@ export function SiteCommandDialog({
       inventory: isInventoryLoading,
       podCatalog: isPodCatalogLoading,
       publishedPods: isPublishedPodsLoading,
-      pendingRequests: isPendingRequestsLoading,
-      completedRequests: isCompletedRequestsLoading,
       users: isUsersLoading,
       groups: isGroupsLoading,
       vnets: isVnetsLoading,
@@ -289,8 +260,6 @@ export function SiteCommandDialog({
       isInventoryError,
       isPodCatalogError,
       isPublishedPodsError,
-      isPendingRequestsError,
-      isCompletedRequestsError,
       isUsersError,
       isGroupsError,
       isVnetsError,

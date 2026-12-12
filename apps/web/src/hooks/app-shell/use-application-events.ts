@@ -26,14 +26,6 @@ export function useApplicationEvents() {
             payload.statuses
           )
         },
-        "request.changed": (payload) => {
-          void queryClient.invalidateQueries({ queryKey: ["requests"] })
-          if (payload.request_id) {
-            void queryClient.invalidateQueries({
-              queryKey: ["requests", payload.request_id],
-            })
-          }
-        },
         "pod.publish.progress": (payload) => {
           queryClient.setQueryData(
             publishedPodProgressQueryOptions(payload.id, true).queryKey,
@@ -48,7 +40,6 @@ export function useApplicationEvents() {
           void queryClient.invalidateQueries({
             queryKey: inventoryTreeQueryOptions.queryKey,
           })
-          void queryClient.invalidateQueries({ queryKey: ["requests"] })
         },
       }
     )

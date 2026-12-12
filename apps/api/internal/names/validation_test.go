@@ -24,7 +24,7 @@ func TestValidateFolder(t *testing.T) {
 		{name: "leading hyphen", input: "-leading-hyphen", wantErr: ErrMustStartWithAlnum},
 		{name: "slash", input: "has/slash", wantErr: ErrInvalidCharacters},
 		{name: "space", input: "name with space", wantErr: ErrInvalidCharacters},
-		{name: "dot", input: "name.dot", wantErr: ErrInvalidCharacters},
+		{name: "dot", input: "name.dot", wantErr: nil},
 	}
 
 	for _, tt := range tests {

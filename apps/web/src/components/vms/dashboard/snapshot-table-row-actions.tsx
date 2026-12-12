@@ -13,85 +13,71 @@ export function SnapshotTableRowActions({
   itemId,
   permissions,
   onOpenConfirm,
-  onOpenRequestRollback,
   rollback,
   remove,
-  submitRollbackRequest,
 }: SnapshotTableRowActionsProps) {
-  if (permissions.canManage) {
+  if (permissions.canManage || permissions.canRollback) {
     return (
       <>
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          title="Rollback"
-          disabled={!permissions.canManage}
-          onClick={() =>
-            onOpenConfirm({
-              title: "Rollback Snapshot",
-              icon: HistoryIcon,
-              description: `Are you sure you want to rollback to snapshot "${snapshot.name}"? The current VM state will be lost.`,
-              actionLabel: "Rollback",
-              onConfirm: () => {
-                const promise = rollback.mutateAsync({
-                  itemId,
-                  snapname: snapshot.name,
-                })
+        {permissions.canRollback && (
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            title="Rollback"
+            onClick={() =>
+              onOpenConfirm({
+                title: "Rollback Snapshot",
+                icon: HistoryIcon,
+                description: `Are you sure you want to rollback to snapshot "${snapshot.name}"? The current VM state will be lost.`,
+                actionLabel: "Rollback",
+                onConfirm: () => {
+                  const promise = rollback.mutateAsync({
+                    itemId,
+                    snapname: snapshot.name,
+                  })
 
-                showSingleMutationToast(
-                  getRollbackSnapshotToastOptions(promise, snapshot.name)
-                )
-              },
-            })
-          }
-        >
-          <HugeiconsIcon icon={HistoryIcon} className="size-4" />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          title="Delete"
-          disabled={!permissions.canManage}
-          onClick={() =>
-            onOpenConfirm({
-              title: "Delete Snapshot",
-              icon: Delete01Icon,
-              description: `Are you sure you want to delete snapshot "${snapshot.name}"?`,
-              actionLabel: "Delete",
-              variant: "destructive",
-              onConfirm: () => {
-                const promise = remove.mutateAsync({
-                  itemId,
-                  snapname: snapshot.name,
-                })
+                  showSingleMutationToast(
+                    getRollbackSnapshotToastOptions(promise, snapshot.name)
+                  )
+                },
+              })
+            }
+          >
+            <HugeiconsIcon icon={HistoryIcon} className="size-4" />
+          </Button>
+        )}
+        {permissions.canManage && (
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            title="Delete"
+            onClick={() =>
+              onOpenConfirm({
+                title: "Delete Snapshot",
+                icon: Delete01Icon,
+                description: `Are you sure you want to delete snapshot "${snapshot.name}"?`,
+                actionLabel: "Delete",
+                variant: "destructive",
+                onConfirm: () => {
+                  const promise = remove.mutateAsync({
+                    itemId,
+                    snapname: snapshot.name,
+                  })
 
-                showSingleMutationToast(
-                  getDeleteSnapshotToastOptions(promise, snapshot.name)
-                )
-              },
-            })
-          }
-        >
-          <HugeiconsIcon
-            icon={Delete01Icon}
-            className="size-4 text-destructive"
-          />
-        </Button>
+                  showSingleMutationToast(
+                    getDeleteSnapshotToastOptions(promise, snapshot.name)
+                  )
+                },
+              })
+            }
+          >
+            <HugeiconsIcon
+              icon={Delete01Icon}
+              className="size-4 text-destructive"
+            />
+          </Button>
+        )}
       </>
-    )
-  }
-
-  if (permissions.canRequest) {
-    return (
-      <Button
-        variant="ghost"
-        size="icon-xs"
-        title="Rollback"
-        disabled={submitRollbackRequest.isPending}
-        onClick={() => onOpenRequestRollback(snapshot.name)}
-      >
-        <HugeiconsIcon icon={HistoryIcon} className="size-4" />
-      </Button>
     )
   }
 

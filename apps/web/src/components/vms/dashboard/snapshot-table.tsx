@@ -11,7 +11,6 @@ import {
 import {
   useDeleteSnapshot,
   useRollbackSnapshot,
-  useSubmitInventorySnapshotRollbackRequest,
 } from "@/hooks/vms/use-vm-actions"
 import type { ApiSnapshot } from "@/lib/vms/vm-types"
 import { Button } from "@workspace/ui/components/button"
@@ -20,9 +19,7 @@ import { ConfirmDialog } from "@/components/dialogs/confirm-dialog"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { SimpleDataTable } from "@/components/data-table/simple-data-table"
 import { SnapshotDialog } from "@/components/vms/snapshot-dialog"
-import { SnapshotRequestRollbackDialog } from "@/components/vms/dashboard/snapshot-request-rollback-dialog"
 import type { SnapshotTablePermissions } from "@/lib/vms/snapshot-table-types"
-import { formatVmReference } from "@/lib/vms/vm-reference"
 import { getSnapshotTableColumns } from "@/components/vms/dashboard/snapshot-table-columns"
 import { snapshotsQueryOptions } from "@/lib/vms/vm-api"
 import { useQuery } from "@tanstack/react-query"
@@ -33,52 +30,31 @@ function SnapshotDialogs({
   guestType,
   itemId,
   onCloseConfirm,
-  onCloseRollbackRequest,
   onSnapshotOpenChange,
   permissions,
-  requestRollbackSnapshot,
   snapshotOpen,
-  submitRollbackRequest,
   vmid,
   vmName,
-  vmReference,
 }: {
   confirm: ConfirmConfig | null
   guestType?: "qemu" | "lxc"
   itemId: string
   onCloseConfirm: () => void
-  onCloseRollbackRequest: () => void
   onSnapshotOpenChange: (open: boolean) => void
   permissions: SnapshotTablePermissions
-  requestRollbackSnapshot: string | null
   snapshotOpen: boolean
-  submitRollbackRequest: ReturnType<
-    typeof useSubmitInventorySnapshotRollbackRequest
-  >
   vmid: number | null
   vmName?: string
-  vmReference: string
 }) {
-  const canCreateSnapshot = permissions.canManage || permissions.canRequest
-
   return (
     <>
       <ConfirmDialog config={confirm} onClose={onCloseConfirm} />
-      <SnapshotRequestRollbackDialog
-        open={requestRollbackSnapshot !== null}
-        snapshotName={requestRollbackSnapshot}
-        vmReference={vmReference}
-        itemId={itemId}
-        submitRollbackRequest={submitRollbackRequest}
-        onClose={onCloseRollbackRequest}
-      />
-      {canCreateSnapshot && itemId && vmid != null ? (
+      {permissions.canManage && itemId && vmid != null ? (
         <SnapshotDialog
           itemId={itemId}
           vmid={vmid}
           vmName={vmName}
           guestType={guestType}
-          mode={permissions.canManage ? "direct" : "request"}
           open={snapshotOpen}
           onOpenChange={onSnapshotOpenChange}
         />
@@ -89,9 +65,6 @@ function SnapshotDialogs({
 
 function getSnapshotsDescription(permissions: SnapshotTablePermissions) {
   if (permissions.canManage) return "Point in time snapshots of the VM."
-  if (permissions.canRequest) {
-    return "Browse snapshots and submit rollback requests."
-  }
   return "Browse point in time snapshots of the VM."
 }
 
@@ -124,28 +97,18 @@ export function SnapshotsTable({
   }
   const isLoading = isSnapshotsLoading
   const rollback = useRollbackSnapshot(itemId)
-  const submitRollbackRequest = useSubmitInventorySnapshotRollbackRequest()
   const remove = useDeleteSnapshot(itemId)
   const [confirm, setConfirm] = useState<ConfirmConfig | null>(null)
-  const [requestRollbackSnapshot, setRequestRollbackSnapshot] = useState<
-    string | null
-  >(null)
   const [snapshotOpen, setSnapshotOpen] = useState(false)
-  const vmReference = formatVmReference(vmid, vmName)
   const filtered =
     snapshots?.filter((snapshot) => snapshot.name !== "current") ?? []
 
-  const closeRequestRollbackDialog = () => {
-    setRequestRollbackSnapshot(null)
-  }
   const columns = getSnapshotTableColumns({
     itemId,
     permissions,
     onOpenConfirm: setConfirm,
-    onOpenRequestRollback: setRequestRollbackSnapshot,
     rollback,
     remove,
-    submitRollbackRequest,
   })
 
   if (!permissions.canView) {
@@ -165,7 +128,7 @@ export function SnapshotsTable({
         <CardDescription>
           {getSnapshotsDescription(permissions)}
         </CardDescription>
-        {(permissions.canManage || permissions.canRequest) && (
+        {permissions.canManage && (
           <CardAction>
             <Button
               disabled={isLoading || isTemplate || !itemId || vmid == null}
@@ -194,15 +157,11 @@ export function SnapshotsTable({
         guestType={guestType}
         itemId={itemId}
         onCloseConfirm={() => setConfirm(null)}
-        onCloseRollbackRequest={closeRequestRollbackDialog}
         onSnapshotOpenChange={setSnapshotOpen}
         permissions={permissions}
-        requestRollbackSnapshot={requestRollbackSnapshot}
         snapshotOpen={snapshotOpen}
-        submitRollbackRequest={submitRollbackRequest}
         vmid={vmid}
         vmName={vmName}
-        vmReference={vmReference}
       />
     </Card>
   )

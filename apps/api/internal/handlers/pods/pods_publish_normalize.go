@@ -38,8 +38,7 @@ type normalizedPublishPodVM struct {
 	CPUCount               int32
 	MemoryGB               int32
 	StorageGB              int32
-	AllowMask              int64
-	DenyMask               int64
+	RoleID                 string
 	IsRouter               bool
 	SegmentKey             *string
 	HostOctet              *int32
@@ -154,6 +153,13 @@ func (h *PodsHandler) normalizePublishPodRequest(
 
 	vms, reqErr := normalizePublishPodVMs(req.VirtualMachines, podFolder.VirtualMachines)
 	if reqErr != nil {
+		return normalizedPublishPodRequest{}, reqErr
+	}
+	requestedRoles := make([]string, 0, len(vms))
+	for _, vm := range vms {
+		requestedRoles = append(requestedRoles, vm.RoleID)
+	}
+	if reqErr := h.validatePublishedRoles(ctx, requestedRoles); reqErr != nil {
 		return normalizedPublishPodRequest{}, reqErr
 	}
 	updateVMs, reqErr := normalizePublishPodUpdateVMs(req.UpdateVirtualMachines)
@@ -312,8 +318,7 @@ func (h *PodsHandler) replacePublishedPodChildren(
 				CpuCount:              vm.CPUCount,
 				MemoryMb:              vm.MemoryGB * 1024,
 				DiskGb:                float64(vm.StorageGB),
-				AllowMask:             vm.AllowMask,
-				DenyMask:              vm.DenyMask,
+				RoleID:                vm.RoleID,
 				IsRouter:              vm.IsRouter,
 				SegmentKey:            vm.SegmentKey,
 				HostOctet:             vm.HostOctet,
@@ -333,8 +338,7 @@ func (h *PodsHandler) replacePublishedPodChildren(
 			CpuCount:              vm.CPUCount,
 			MemoryMb:              vm.MemoryGB * 1024,
 			DiskGb:                float64(vm.StorageGB),
-			AllowMask:             vm.AllowMask,
-			DenyMask:              vm.DenyMask,
+			RoleID:                vm.RoleID,
 			IsRouter:              vm.IsRouter,
 			SegmentKey:            vm.SegmentKey,
 			HostOctet:             vm.HostOctet,

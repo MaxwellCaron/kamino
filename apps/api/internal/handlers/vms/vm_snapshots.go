@@ -145,7 +145,7 @@ func (h *VMHandler) RollbackSnapshot(c *gin.Context) {
 	if !ok {
 		return
 	}
-	target, ok := vmaccess.RequireVerifiedVMItemPermission(c, h.Authz, h.PX, principalID, itemID, authorization.SnapshotVM, true)
+	target, ok := vmaccess.RequireVerifiedVMItemPermission(c, h.Authz, h.PX, principalID, itemID, authorization.RollbackSnapshotVM, true)
 	if !ok {
 		return
 	}

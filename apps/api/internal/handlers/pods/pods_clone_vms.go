@@ -32,6 +32,17 @@ func (h *PodsHandler) clonePublishedPodVMs(
 ) ([]clonePublishedVMResult, map[int]clonedVM, *httpx.RequestError) {
 	results := make([]clonePublishedVMResult, len(publishedVMs))
 	created := make(map[int]clonedVM, len(publishedVMs))
+	var ownerID, ownerType string
+	for _, vm := range publishedVMs {
+		if vm.RoleID != "" {
+			owner, err := database.New(h.DB).GetPrincipalByID(ctx, principalID)
+			if err != nil || owner.ExternalID == "" {
+				return nil, created, &httpx.RequestError{Status: http.StatusConflict, UserMessage: "clone owner is unavailable", Operation: "resolve clone owner for Proxmox ACL", Err: err}
+			}
+			ownerType, ownerID = string(owner.PrincipalType), owner.ExternalID
+			break
+		}
+	}
 	var createdMu sync.Mutex
 
 	group, gctx := errgroup.WithContext(ctx)
@@ -78,7 +89,7 @@ func (h *PodsHandler) clonePublishedPodVMs(
 				return reqErr
 			}
 
-			if reqErr := h.applyPublishedPodVMPermissions(gctx, principalID, clone.InventoryItemID, publishedVM); reqErr != nil {
+			if reqErr := h.applyPublishedPodVMRole(gctx, ownerType, ownerID, clone.VMID, publishedVM.RoleID); reqErr != nil {
 				return reqErr
 			}
 
@@ -114,6 +125,13 @@ func (h *PodsHandler) preflightPublishedPodVMTemplatesForClone(
 	ctx context.Context,
 	publishedVMs []database.ListPublishedPodVMsForCloneRow,
 ) *httpx.RequestError {
+	roles := make([]string, 0, len(publishedVMs))
+	for _, vm := range publishedVMs {
+		roles = append(roles, vm.RoleID)
+	}
+	if reqErr := h.validatePublishedRoles(ctx, roles); reqErr != nil {
+		return reqErr
+	}
 	group, gctx := errgroup.WithContext(ctx)
 	group.SetLimit(h.vmOperationConcurrencyLimit())
 
@@ -188,7 +206,7 @@ func (h *PodsHandler) resolvePublishedPodVMTemplate(
 	ctx context.Context,
 	sourceItemID uuid.UUID,
 ) (vmactions.Target, *httpx.RequestError) {
-	record, err := h.Authz.GetVMRecord(ctx, sourceItemID)
+	record, err := h.Authz.GetVMRecordForUpdate(ctx, sourceItemID)
 	switch {
 	case err == nil:
 	case errors.Is(err, pgx.ErrNoRows):
@@ -239,37 +257,13 @@ func (h *PodsHandler) resolvePublishedPodVMTemplate(
 	}, nil
 }
 
-func (h *PodsHandler) applyPublishedPodVMPermissions(
-	ctx context.Context,
-	principalID uuid.UUID,
-	clonedItemID uuid.UUID,
-	publishedVM database.ListPublishedPodVMsForCloneRow,
-) *httpx.RequestError {
-	entries := make([]inventory.ACLEntryInput, 0, 2)
-	if publishedVM.AllowMask > 0 {
-		entries = append(entries, inventory.ACLEntryInput{
-			PrincipalID: principalID,
-			Effect:      database.InventoryAceEffectAllow,
-			Permissions: publishedVM.AllowMask,
-		})
+func (h *PodsHandler) applyPublishedPodVMRole(ctx context.Context, ownerType, ownerID string, vmid int, role string) *httpx.RequestError {
+	if role == "" {
+		return nil
 	}
-	if publishedVM.DenyMask > 0 {
-		entries = append(entries, inventory.ACLEntryInput{
-			PrincipalID: principalID,
-			Effect:      database.InventoryAceEffectDeny,
-			Permissions: publishedVM.DenyMask,
-		})
+	if err := h.PX.SetAccessRole(ctx, fmt.Sprintf("/vms/%d", vmid), ownerType, ownerID, role, false, false); err != nil {
+		return &httpx.RequestError{Status: http.StatusBadGateway, UserMessage: "Proxmox could not assign the clone owner’s role", Operation: "assign cloned VM role", Err: err}
 	}
-
-	if err := h.Service.ReplaceInventoryACL(ctx, clonedItemID, entries); err != nil {
-		return &httpx.RequestError{
-			Status:      http.StatusInternalServerError,
-			UserMessage: "failed to apply cloned VM permissions",
-			Operation:   "apply published pod VM ACL",
-			Err:         err,
-		}
-	}
-
 	return nil
 }
 

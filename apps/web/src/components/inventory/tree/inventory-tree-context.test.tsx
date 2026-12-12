@@ -7,7 +7,7 @@ import {
   useInventoryTreeViewContext,
 } from "@/hooks/inventory/tree/use-inventory-tree-context"
 import type { ApiTreeNode } from "../../../lib/inventory/inventory-types"
-import { InventoryPermissionBits } from "../../../lib/inventory/inventory-permissions"
+import { InventoryPermissionKeys } from "../../../lib/inventory/inventory-permissions"
 import { InventoryTreeProvider } from "./inventory-tree-provider"
 import { useEffect } from "react"
 
@@ -44,11 +44,7 @@ function vmNode(id: string, name: string, vmid: number): ApiTreeNode {
     id,
     name,
     kind: "vm",
-    permissions: {
-      allowed_mask: InventoryPermissionBits.view,
-      denied_mask: 0,
-      request_mask: 0,
-    },
+    permissions: [InventoryPermissionKeys.view],
     vm: { node: "pve", vmid, guest_type: "qemu", is_template: false },
   }
 }

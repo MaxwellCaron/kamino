@@ -1,6 +1,6 @@
 # Kamino
 
-Kamino is a small internal VM-management application for ~100 users that wraps Proxmox with an inventory model, Discord-like ACLs/roles, request workflows, pod publishing/cloning, VNC console access, and a configurable principal provider (Active Directory or Proxmox). Kamino stores its access rules and workflows in Postgres and refreshes inventory and identity from their respective providers.
+Kamino is a VM and pod management interface for Proxmox VE 9.2+. Users sign in through their Proxmox realm. Proxmox supplies the inventory, group membership, roles and resource permissions. PostgreSQL stores Kamino’s pod catalog, allocations, quotas, task checkpoints, audit history and durable resource references.
 
 ## Stack
 
@@ -22,13 +22,13 @@ apps/api/          Go API server
   internal/handlers/vmaccess/ Shared VM access verification
   internal/handlers/inventoryview/ Inventory response presenters
   internal/proxmox/          Proxmox transport/client and status polling
-  internal/proxmoxsync/      Inventory import, reconciliation, sync plans
+  internal/proxmoxsync/      Scoped guest registration and identity checks
   internal/inventory/        Inventory state and pure poolmapping
   internal/inventoryops/     Shared folder/template/deletion workflows
   internal/podnetwork/       Network profiles and subnet calculations
   internal/podnetworkallocation/ Allocation transactions and locking
   internal/podprogress/      Pod progress snapshots, reporters, subscriptions
-  internal/                  Auth, authorization, principals, requests, VM actions
+  internal/                  Auth, authorization, principals, archived task recovery, VM actions
   database/        sqlc-generated query layer (*.sql.go — do not hand-edit)
   database/schema/ schema.sql — Postgres schema source of truth
   database/queries/ *.sql — sqlc query sources
@@ -87,8 +87,8 @@ separates application components from shared primitives.
 - **Portless** 0.15.7+ (`bun add --global portless`) — provides local HTTPS and automatic ports; Linux LAN mode also needs `avahi-utils` and a running Avahi daemon
 - **Air** (Go live-reload; `go install github.com/air-verse/air@latest`) — required for `bun run dev` API watch mode
 - **Postgres** instance reachable from the API
-- **Proxmox** cluster with an API token (`kamino@pve!<token-name>`)
-- **Principal provider** — required; `active_directory` or `proxmox`
+- **Proxmox VE 9.2+** cluster with a background service token (`kamino@pve!<token-name>`)
+- **Identity** — existing users and groups from Proxmox realms, including synchronized AD realms
 
 ## Quick start (local dev)
 
@@ -139,7 +139,7 @@ dedicated dev VM/workstation (bun run dev, hot reload)
 - Checkout `development`. Open **https://kamino.local** as documented under Quick start.
 - `apps/api/.env` must point to **isolated** development dependencies: a
   separate Postgres database, a non-production Proxmox scope, a distinct
-  `JWT_SECRET`, and test LDAP OUs/credentials when AD is enabled. Never copy
+  `JWT_SECRET`, and dedicated test realm accounts. Never copy
   the production environment file.
 - Keep the Portless LAN proxy internal (VPN/LAN/firewall). It supplies the
   stable HTTPS origin for secure cookies, CORS, and VNC WebSockets.
@@ -198,27 +198,16 @@ All configuration is loaded from environment variables (or `apps/api/.env`). Cop
 | `PROXMOX_NODES` | yes | — | Comma-separated Proxmox node names |
 | `PROXMOX_SPICE_PROXY_HOST` | no | `PROXMOX_URL` hostname | Client-reachable Proxmox SPICE proxy hostname or IP literal (no scheme or port; native clients use TCP 3128) |
 | `PROXMOX_INSECURE` | no | `false` | Skip TLS verification (lab only) |
-| `PROXMOX_INITIAL_SYNC_ENABLED` | no | `true` | Run Proxmox Sync All at startup; it does not control the mandatory deployment CronJob |
-| `PRINCIPAL_PROVIDER` | yes | — | `active_directory` or `proxmox` |
-| `PRINCIPAL_INITIAL_SYNC_ENABLED` | no | `true` | Run the startup principal sync for the selected provider; it does not control the mandatory deployment CronJob |
-| `PRINCIPAL_BOOTSTRAP_ADMIN_GROUP` | no | — | Initial admin group seed: AD DN in AD mode, Proxmox group ID in Proxmox mode |
-| `PROXMOX_AUTH_REALM` | no | `pve` | Default Proxmox realm for login and managed users when `PRINCIPAL_PROVIDER=proxmox` |
-| `PROXMOX_MANAGED_USER_REALM` | no | `PROXMOX_AUTH_REALM` | Realm appended to bare usernames created through Kamino in Proxmox mode |
+| `PRINCIPAL_BOOTSTRAP_ADMIN_GROUP` | no | — | Proxmox group ID granted administrative access to Kamino-owned settings |
+| `PROXMOX_AUTH_REALM` | no | `pve` | Default realm for unqualified usernames |
 | `PORT` | no | `:8080` | API listen address |
 | `FRONTEND_URL` | no | `http://localhost:3000` | Allowed CORS origin |
 | `TRUSTED_PROXY_CIDRS` | no | — | Comma-separated CIDRs of reverse proxies allowed to set `X-Forwarded-For`; unset trusts none |
-| `LDAP_URL` | when AD | — | LDAP server URL (required when `PRINCIPAL_PROVIDER=active_directory`) |
-| `LDAP_BIND_DN` | when AD | — | Service account DN |
-| `LDAP_BIND_PASSWORD` | when AD | — | Service account password |
-| `LDAP_SEARCH_BASE_DN` | when AD | — | LDAP search base |
-| `LDAP_USER_OU` | when AD | — | Full DN of the OU subtree searched for users during principal sync (required when `PRINCIPAL_PROVIDER=active_directory`) |
-| `LDAP_GROUP_OU` | when AD | — | Full DN of the OU subtree searched for groups during principal sync (required when `PRINCIPAL_PROVIDER=active_directory`) |
-| `LDAP_INSECURE` | no | `false` | Skip TLS verification (lab only) |
-| `TEMPLATES_FOLDER_ITEM_ID` | no | root-level `Templates` folder | Inventory folder ID pinning the Templates library used for pod creation; library templates are listed and cloned without source-folder ACL access |
-| `VM_TEMPLATES_FOLDER_ITEM_ID` | no | `TEMPLATES_FOLDER_ITEM_ID` | Optional template-library override for Create VM; configured library templates are available as clone sources without source-folder ACL access |
+| `TEMPLATES_FOLDER_ITEM_ID` | no | root-level `Templates` folder | Inventory folder ID pinning the Templates library used for pod creation; Proxmox determines which templates the caller can see and clone |
+| `VM_TEMPLATES_FOLDER_ITEM_ID` | no | `TEMPLATES_FOLDER_ITEM_ID` | Optional template-library override for Create VM; clone sources must be visible and clonable by the signed-in user |
 | `POD_ROUTER_TEMPLATE_ITEM_ID` | no | — | Proxmox item ID of router template for pod cloning |
 | `POD_ROUTER_WAIT_TIMEOUT` | no | `5m` | Timeout for clone-time router readiness checks |
-| `PERSONAL_PODS_ENABLED` | no | `false` | Enables personal pod status, requests, and provisioning; when enabled, a standard or personal router template must be configured |
+| `PERSONAL_PODS_ENABLED` | no | `false` | Enables personal pod status and direct provisioning; when enabled, a standard or personal router template must be configured |
 | `PERSONAL_POD_ROUTER_TEMPLATE_ITEM_ID` | no | `POD_ROUTER_TEMPLATE_ITEM_ID` | Optional router template override for personal pods |
 | `POD_PUBLISH_VMID_MIN` | no | `1000` | First VMID available for publish/template-preparation clones (inclusive) |
 | `POD_PUBLISH_VMID_MAX` | no | `1999` | Last VMID available for publish/template-preparation clones (inclusive) |
@@ -339,7 +328,7 @@ pod's allocation tag only to a newly added NIC.
 
 - Keep real credentials only in untracked `.env*` files (`.env`, `.env.docker`). Never commit them.
 - Generate `JWT_SECRET` with `openssl rand -base64 32`.
-- Leave `PROXMOX_INSECURE` and `LDAP_INSECURE` as `false` outside isolated lab environments.
+- Leave `PROXMOX_INSECURE` set to `false` outside isolated lab environments.
 
 ## Operations
 
@@ -347,25 +336,35 @@ pod's allocation tag only to a newly added NIC.
 
 | Owner | Authoritative data | How Kamino uses it |
 |---|---|---|
-| Proxmox | Guest identity, location, configuration, template flag, pool membership, networks and tasks | API mutations go to Proxmox. Inventory sync reads observed state into Postgres. Power and network availability come from Proxmox. |
-| Configured principal provider | Users, groups, profile data, enabled status and membership | Kamino refreshes the local directory from Active Directory or Proxmox and checks local authorization against active principals. |
-| Kamino (Postgres) | Inventory folders, ACLs, folder-to-pool bindings, pod catalog and membership, clone targets, reservations, approvals, request events and audit history | Local joins connect these records to the provider resources they depend on. |
+| Proxmox VE | Pools, guest placement and configuration, templates, networking, roles, ACLs and task outcomes | The API reads and acts with the signed-in user’s Proxmox ticket. |
+| Proxmox realms | User and group identities and membership | Kamino keeps references for pods, administration and audit. AD account provisioning and realm synchronization run outside Kamino. |
+| Kamino (Postgres) | Pod catalog, ownership, clone targets, quotas, reservations, operation checkpoints, historical requests and audit | These records refer to the corresponding Proxmox resources. |
 
-### Inventory synchronization and placement
+### Inventory and permissions
 
-Startup (when enabled), the deployment’s 30-minute CronJob and the administrator’s **Sync All** use the same inventory importer. It reads guest configurations, compares identity, and updates the local projection. A verified migration keeps the same inventory item and ACLs. An identity conflict blocks automatic rebinding. Missing guests with local dependencies remain available for review. Removal requires both an absent guest configuration and confirmation that the VMID is absent cluster-wide. An incomplete scan preserves uncertain records.
+The inventory tree combines the caller’s visible pools and guest summaries. The API briefly caches each session’s tree and loads guest details when opened. A guest moved to another pool in Proxmox appears at its new location on refresh. Existing pod and guest references remain available for identity checks and recovery.
 
-An inventory folder controls ACL inheritance. An administrator can bind a folder to an existing Proxmox pool or explicitly create its suggested pool. New guests provisioned in that folder use the closest bound ancestor. Newly discovered guests enter the folder explicitly bound to their observed pool, or the inventory root when none matches. Later changes to a guest’s pool update the observation and preserve its local parent. If a standalone create or clone succeeds and its inventory write fails, Sync All can rediscover the guest. Check its folder and inherited permissions after recovery. Folder renames and moves affect the local tree. Folder deletion may remove a pool explicitly created for that folder once empty. An externally supplied pool is retained.
+Open **Permissions** on a pool or guest. Choose an existing principal or use **New** to add a user or group. In **Customize Permissions**, use the **Proxmox roles** tab to assign roles, or switch to **Individual permissions** to grant specific privileges. **Save** stages the principal’s changes. **Submit** applies the staged assignments to Proxmox.
 
-The SDN page shows configured and running VNets. Saving stages a provider change. Applying waits for the Proxmox reload task. Provisioning uses the running network configuration.
+Turning on an individual permission grants the privilege through a reusable native role (for example, `Kamino_VM_Audit`). Creating that role for the first time requires `Sys.Modify` on `/access`. Once it exists, Proxmox checks the caller’s delegation rights on the target. Turning off an individual permission clears its direct grant. Group memberships, other assigned roles, and inherited permissions can still grant access. New assignments automatically propagate to descendants. Proxmox denies access when no applicable assignment grants the privilege.
 
-### Principal synchronization
+Pod development and personal pools inherit their parent’s Proxmox ACLs. Put the intended rights on the parent before provisioning, and check propagation. Publishing can specify a native role for the clone owner on each guest. The caller needs Proxmox rights on the source templates, destination pool, storage and networking, plus delegation rights for any selected role. A Kamino management role grants access to its pod and administration workflows.
 
-The selected provider is refreshed at startup when enabled, by the deployment’s 30-minute CronJob, and from the administrator’s principal sync. Active Directory searches users under `LDAP_USER_OU` and groups under `LDAP_GROUP_OU`. A complete sync retires principals that have disappeared from the configured scope, clears their active memberships and revokes access. Historical references keep the original Kamino principal ID. A later account using the same external name receives a new Kamino identity after retirement.
+### Proxmox sign-in and principal references
+
+Native and AD-backed accounts sign in with their Proxmox realm. Kamino completes Proxmox two-factor challenges and stores the resulting ticket encrypted in the server-side session. Existing tickets renew during active use. After the provider ticket expires, the user signs in again. Configure WebAuthn's relying party and allowed origin in Proxmox for the hostname serving Kamino.
+
+The user and group pages read the visible Proxmox directory on demand. Kamino keeps stable local IDs for references in its own records and checks current Proxmox group membership when authorizing Kamino management and pod access. The Users and Groups pages are read-only, including membership. Manage realm users, groups, and membership in the identity service that provisions them, and configure AD realm sync in Proxmox.
 
 ### Operation recovery
 
-Kamino records an approved inventory request and checkpoints its accepted Proxmox task ID. After interruption it checks the recorded task and reports **Outcome unconfirmed** when it cannot establish the result. It checks outstanding task IDs again without replaying the action. For pod recovery, inspect the member checkpoints and running resources before resolving an interrupted operation.
+At cutover, stop the previous API instance before starting this version. New request submission and approval are retired. Kamino preserves the archive and checks the outcome of previously accepted Proxmox tasks. An ambiguous outcome stays marked for review. Pod operations record the destination pool before creating it and the task ID when Proxmox accepts a guest operation. Review the pool, VM identity and task status before resolving an interrupted operation.
+
+### Existing installations
+
+The baseline schema supports a fresh installation. Before applying the change to an existing database, prepare a migration and confirm which old AD principal IDs correspond to realm users or groups, which local pod folders correspond to native pools, and which native roles represent the former ACLs and published guest defaults. Preserve references and request history through the cutover. Unbound local folders and local ACL entries do not grant Proxmox access.
+
+Use a staging cluster to sign in as both a native account and a realm account. Check a nested pool, a guest moved between pools, role propagation, a revoked group grant, console access and an interrupted pod clone. Compare inventory response times and Proxmox request counts with production-sized data before dropping retained mirror tables.
 
 ### Pod router prerequisites
 

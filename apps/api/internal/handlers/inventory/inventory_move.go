@@ -1,17 +1,17 @@
 package inventory
 
 import (
-	"errors"
 	"net/http"
+	"strconv"
 
 	"github.com/MaxwellCaron/kamino/database"
 	"github.com/MaxwellCaron/kamino/internal/audit"
 	"github.com/MaxwellCaron/kamino/internal/authorization"
 	"github.com/MaxwellCaron/kamino/internal/handlers/httpx"
 	"github.com/MaxwellCaron/kamino/internal/handlers/inventoryview"
+	"github.com/MaxwellCaron/kamino/internal/handlers/vmaccess"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 type moveInventoryItemRequest struct {
@@ -24,147 +24,95 @@ type moveInventoryItemsRequest struct {
 	ParentID uuid.UUID   `json:"parent_id" binding:"required"`
 }
 
-// MoveItem persists an inventory move initiated from drag and drop.
-// POST /api/v1/inventory/move
 func (h *InventoryHandler) MoveItem(c *gin.Context) {
-	principalID, ok := httpx.CurrentPrincipalID(c)
-	if !ok {
-		httpx.WriteUnauthorized(c)
-		return
-	}
-
 	var req moveInventoryItemRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		httpx.WriteInvalidRequest(c, "invalid request body")
 		return
 	}
-
-	item, err := h.Service.GetInventoryItemWithPermissions(c.Request.Context(), principalID, req.ItemID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		c.JSON(http.StatusNotFound, gin.H{"error": "item not found"})
-		return
-	}
-	if err != nil {
-		httpx.WriteLoggedError(c, http.StatusInternalServerError, "failed to authorize move", "load inventory item for move", err)
-		return
-	}
-
-	target, err := h.Service.GetInventoryItemWithPermissions(c.Request.Context(), principalID, req.ParentID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		c.JSON(http.StatusNotFound, gin.H{"error": "parent not found"})
-		return
-	}
-	if err != nil {
-		httpx.WriteLoggedError(c, http.StatusInternalServerError, "failed to authorize move", "load inventory parent for move", err)
-		return
-	}
-
-	requiredOnItem := authorization.MoveFolder
-	requiredOnTarget := authorization.CreateFolder
-	if item.Kind == database.InventoryItemKindVm {
-		requiredOnItem = authorization.MoveVM
-		requiredOnTarget = authorization.CreateVM
-	}
-
-	if !authorization.Mask(item.AllowedMask).Has(requiredOnItem) ||
-		!authorization.Mask(target.AllowedMask).Has(requiredOnTarget) {
-		httpx.WriteForbidden(c)
-		return
-	}
-
-	if err := h.Service.MoveInventoryItem(c.Request.Context(), req.ItemID, req.ParentID); err != nil {
-		inventoryview.WriteInventoryError(c, err)
-		return
-	}
-
-	moveTargetKind := "vm"
-	if item.Kind == database.InventoryItemKindFolder {
-		moveTargetKind = "folder"
-	}
-	h.Audit.RecordSuccess(c.Request.Context(), audit.EventParams{
-		ActorPrincipalID: &principalID,
-		ActionKind:       "item.move",
-		TargetKind:       moveTargetKind,
-		InventoryItemID:  &req.ItemID,
-		Metadata:         map[string]any{"to_parent_id": req.ParentID.String()},
-	})
-	c.JSON(http.StatusOK, gin.H{"ok": true})
+	h.moveGuests(c, []uuid.UUID{req.ItemID}, req.ParentID)
 }
 
-// MoveItems persists a bulk inventory move initiated from multiselect drag and drop.
-// POST /api/v1/inventory/move/bulk
 func (h *InventoryHandler) MoveItems(c *gin.Context) {
+	var req moveInventoryItemsRequest
+	if err := c.ShouldBindJSON(&req); err != nil || len(req.ItemIDs) == 0 {
+		httpx.WriteInvalidRequest(c, "select at least one guest and a destination")
+		return
+	}
+	h.moveGuests(c, req.ItemIDs, req.ParentID)
+}
+
+func (h *InventoryHandler) moveGuests(c *gin.Context, ids []uuid.UUID, dest uuid.UUID) {
 	principalID, ok := httpx.CurrentPrincipalID(c)
 	if !ok {
 		httpx.WriteUnauthorized(c)
 		return
 	}
-
-	var req moveInventoryItemsRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		httpx.WriteInvalidRequest(c, "invalid request body")
-		return
-	}
-	if len(req.ItemIDs) == 0 {
-		httpx.WriteInvalidRequest(c, "at least one item is required")
-		return
-	}
-
-	target, err := h.Service.GetInventoryItemWithPermissions(c.Request.Context(), principalID, req.ParentID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		c.JSON(http.StatusNotFound, gin.H{"error": "parent not found"})
-		return
-	}
+	ctx := c.Request.Context()
+	target, err := h.Native.Resolve(ctx, dest)
 	if err != nil {
-		httpx.WriteLoggedError(c, http.StatusInternalServerError, "failed to authorize move", "load inventory parent for move", err)
+		writeProviderError(c, err)
 		return
 	}
-
-	itemMap, err := h.Service.GetInventoryItemsWithPermissions(c.Request.Context(), principalID, req.ItemIDs)
-	if err != nil {
-		httpx.WriteLoggedError(c, http.StatusInternalServerError, "failed to authorize move", "load inventory items for move", err)
+	if target.Kind != database.InventoryItemKindFolder {
+		httpx.WriteInvalidRequest(c, "destination must be a pool")
 		return
 	}
-
-	for _, itemID := range req.ItemIDs {
-		item, ok := itemMap[itemID]
-		if !ok {
-			c.JSON(http.StatusNotFound, gin.H{"error": "item not found"})
+	members := map[string][]string{}
+	seen := map[uuid.UUID]bool{}
+	for _, id := range ids {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		item, err := h.Native.AuthorizedItem(ctx, id)
+		if err != nil {
+			writeProviderError(c, err)
 			return
 		}
-
-		requiredOnItem := authorization.MoveFolder
-		requiredOnTarget := authorization.CreateFolder
-		if item.Kind == database.InventoryItemKindVm {
-			requiredOnItem = authorization.MoveVM
-			requiredOnTarget = authorization.CreateVM
+		if item.Vmid == nil {
+			httpx.WriteInvalidRequest(c, "Proxmox pool IDs cannot be moved")
+			return
 		}
-
-		if !authorization.Mask(item.AllowedMask).Has(requiredOnItem) ||
-			!authorization.Mask(target.AllowedMask).Has(requiredOnTarget) {
+		if !authorization.NativeMask(item).Has(authorization.MoveVM) {
 			httpx.WriteForbidden(c)
 			return
 		}
-	}
-
-	if err := h.Service.MoveInventoryItems(c.Request.Context(), req.ItemIDs, req.ParentID); err != nil {
-		inventoryview.WriteInventoryError(c, err)
-		return
-	}
-
-	for _, itemID := range req.ItemIDs {
-		movedItem := itemMap[itemID]
-		movedTargetKind := "vm"
-		if movedItem.Kind == database.InventoryItemKindFolder {
-			movedTargetKind = "folder"
+		if item.PoolID == target.PoolID {
+			continue
 		}
-		h.Audit.RecordSuccess(c.Request.Context(), audit.EventParams{
-			ActorPrincipalID: &principalID,
-			ActionKind:       "item.move",
-			TargetKind:       movedTargetKind,
-			InventoryItemID:  &itemID,
-			Metadata:         map[string]any{"to_parent_id": req.ParentID.String()},
-		})
+		record, err := h.Authz.GetVMRecordForUpdate(ctx, id)
+		if err != nil {
+			writeProviderError(c, err)
+			return
+		}
+		if _, reqErr := vmaccess.VerifyVMRecordIdentity(ctx, h.PX, record); reqErr != nil {
+			httpx.WriteRequestError(c, reqErr)
+			return
+		}
+		pool := target.PoolID
+		if pool == "" {
+			pool = item.PoolID
+		}
+		members[pool] = append(members[pool], strconv.Itoa(int(*item.Vmid)))
+	}
+	if target.PoolID != "" && len(members) > 0 {
+		reservation, err := h.Service.ReserveFolderVMCapacity(ctx, dest, int32(len(members[target.PoolID])), "pool_move")
+		if err != nil {
+			inventoryview.WriteInventoryError(c, err)
+			return
+		}
+		if reservation != nil {
+			defer reservation.Release(ctx)
+		}
+	}
+	for pool, vmids := range members {
+		if err := h.PX.MovePoolMembers(ctx, pool, vmids, target.PoolID == ""); err != nil {
+			writeProviderError(c, err)
+			return
+		}
+		h.Service.NotifyInventoryChanged(ctx, dest)
+		h.Audit.RecordSuccess(ctx, audit.EventParams{ActorPrincipalID: &principalID, ActionKind: "pool.move_members", TargetKind: "folder", InventoryItemID: &dest, Metadata: map[string]any{"vmids": vmids, "pool": pool, "remove": target.PoolID == ""}})
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }

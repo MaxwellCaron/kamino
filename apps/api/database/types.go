@@ -96,50 +96,6 @@ func (ns NullInventoryItemKind) Value() (driver.Value, error) {
 	return string(ns.InventoryItemKind), nil
 }
 
-type InventoryRequestPowerAction string
-
-const (
-	InventoryRequestPowerActionPowerOn  InventoryRequestPowerAction = "power_on"
-	InventoryRequestPowerActionShutdown InventoryRequestPowerAction = "shutdown"
-	InventoryRequestPowerActionReboot   InventoryRequestPowerAction = "reboot"
-	InventoryRequestPowerActionStop     InventoryRequestPowerAction = "stop"
-)
-
-func (e *InventoryRequestPowerAction) Scan(src interface{}) error {
-	switch s := src.(type) {
-	case []byte:
-		*e = InventoryRequestPowerAction(s)
-	case string:
-		*e = InventoryRequestPowerAction(s)
-	default:
-		return fmt.Errorf("unsupported scan type for InventoryRequestPowerAction: %T", src)
-	}
-	return nil
-}
-
-type NullInventoryRequestPowerAction struct {
-	InventoryRequestPowerAction InventoryRequestPowerAction `json:"inventory_request_power_action"`
-	Valid                       bool                        `json:"valid"` // Valid is true if InventoryRequestPowerAction is not NULL
-}
-
-// Scan implements the Scanner interface.
-func (ns *NullInventoryRequestPowerAction) Scan(value interface{}) error {
-	if value == nil {
-		ns.InventoryRequestPowerAction, ns.Valid = "", false
-		return nil
-	}
-	ns.Valid = true
-	return ns.InventoryRequestPowerAction.Scan(value)
-}
-
-// Value implements the driver Valuer interface.
-func (ns NullInventoryRequestPowerAction) Value() (driver.Value, error) {
-	if !ns.Valid {
-		return nil, nil
-	}
-	return string(ns.InventoryRequestPowerAction), nil
-}
-
 type PodNetworkAllocationKind string
 
 const (
@@ -359,48 +315,6 @@ func (ns NullRequestEventKind) Value() (driver.Value, error) {
 	return string(ns.RequestEventKind), nil
 }
 
-type RequestFamily string
-
-const (
-	RequestFamilyInventory   RequestFamily = "inventory"
-	RequestFamilyPersonalPod RequestFamily = "personal_pod"
-)
-
-func (e *RequestFamily) Scan(src interface{}) error {
-	switch s := src.(type) {
-	case []byte:
-		*e = RequestFamily(s)
-	case string:
-		*e = RequestFamily(s)
-	default:
-		return fmt.Errorf("unsupported scan type for RequestFamily: %T", src)
-	}
-	return nil
-}
-
-type NullRequestFamily struct {
-	RequestFamily RequestFamily `json:"request_family"`
-	Valid         bool          `json:"valid"` // Valid is true if RequestFamily is not NULL
-}
-
-// Scan implements the Scanner interface.
-func (ns *NullRequestFamily) Scan(value interface{}) error {
-	if value == nil {
-		ns.RequestFamily, ns.Valid = "", false
-		return nil
-	}
-	ns.Valid = true
-	return ns.RequestFamily.Scan(value)
-}
-
-// Value implements the driver Valuer interface.
-func (ns NullRequestFamily) Value() (driver.Value, error) {
-	if !ns.Valid {
-		return nil, nil
-	}
-	return string(ns.RequestFamily), nil
-}
-
 type RequestStatus string
 
 const (
@@ -474,6 +388,7 @@ type AuthSessions struct {
 	LastUsedAt          pgtype.Timestamptz `json:"last_used_at"`
 	ExpiresAt           pgtype.Timestamptz `json:"expires_at"`
 	RevokedAt           pgtype.Timestamptz `json:"revoked_at"`
+	ProviderTicket      []byte             `json:"provider_ticket"`
 }
 
 type ClonedPods struct {
@@ -496,14 +411,6 @@ type FolderVmCapacityReservations struct {
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
 }
 
-type InventoryRequests struct {
-	RequestID       uuid.UUID                       `json:"request_id"`
-	InventoryItemID uuid.UUID                       `json:"inventory_item_id"`
-	PowerAction     NullInventoryRequestPowerAction `json:"power_action"`
-	SnapshotName    *string                         `json:"snapshot_name"`
-	CreatedAt       pgtype.Timestamptz              `json:"created_at"`
-}
-
 type PersonalPods struct {
 	ID              uuid.UUID          `json:"id"`
 	UserPrincipalID uuid.UUID          `json:"user_principal_id"`
@@ -512,14 +419,6 @@ type PersonalPods struct {
 	CloneTargetKey  string             `json:"clone_target_key"`
 	CreatedAt       pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
-}
-
-type PodCloneClaims struct {
-	PodID            uuid.UUID          `json:"pod_id"`
-	UserPrincipalID  uuid.UUID          `json:"user_principal_id"`
-	Action           string             `json:"action"`
-	ActorPrincipalID uuid.UUID          `json:"actor_principal_id"`
-	ClaimedAt        pgtype.Timestamptz `json:"claimed_at"`
 }
 
 type PodCloneTargets struct {
@@ -568,6 +467,7 @@ type PodOperations struct {
 	ID          uuid.UUID          `json:"id"`
 	Kind        string             `json:"kind"`
 	Scope       string             `json:"scope"`
+	TargetPool  string             `json:"target_pool"`
 	FolderID    *uuid.UUID         `json:"folder_id"`
 	NeedsReview bool               `json:"needs_review"`
 	StartedAt   pgtype.Timestamptz `json:"started_at"`

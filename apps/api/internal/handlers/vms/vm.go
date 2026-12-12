@@ -10,7 +10,6 @@ import (
 	"github.com/MaxwellCaron/kamino/internal/handlers/httpx"
 	"github.com/MaxwellCaron/kamino/internal/handlers/vmaccess"
 	"github.com/MaxwellCaron/kamino/internal/inventory"
-	"github.com/MaxwellCaron/kamino/internal/inventoryops"
 	"github.com/MaxwellCaron/kamino/internal/podnetwork"
 	"github.com/MaxwellCaron/kamino/internal/proxmox"
 	"github.com/MaxwellCaron/kamino/internal/proxmox/vmstatus"
@@ -40,7 +39,7 @@ type vmProxmox interface {
 	GetOptimalNode(ctx context.Context) (proxmox.Node, error)
 	GetNextVMID(ctx context.Context) (int, error)
 	IsVMIDAvailable(ctx context.Context, vmid int) (bool, error)
-	CloneVM(ctx context.Context, node string, vmid int, newid int, name string, full bool, target string) error
+	CloneVMInPool(ctx context.Context, node string, vmid int, newid int, name string, full bool, target, pool string) error
 	MigrateVM(ctx context.Context, gt proxmox.GuestType, node string, vmid int, target string) error
 	SetVMUpstreamUUID(ctx context.Context, node string, vmid int, upstreamUUID uuid.UUID) error
 	SyncVMPoolMembership(ctx context.Context, node string, vmid int, desiredPool string) error
@@ -59,25 +58,16 @@ type vmAuthz interface {
 	IsManager(ctx context.Context, principalID uuid.UUID) (bool, error)
 }
 
-type vmImporter interface {
-	RefreshVM(context.Context, uuid.UUID) error
-	SyncVM(context.Context, uuid.UUID, string, int, proxmox.GuestType, uuid.UUID) (uuid.UUID, error)
-}
-
 type VMHandler struct {
-	PX                    vmProxmox
-	Importer              vmImporter
-	Service               *inventory.Service
-	Notifier              *vmstatus.Notifier
-	Authz                 vmAuthz
-	Actions               *vmactions.Executor
-	Claims                *vmactions.Claims
-	Audit                 *audit.Service
-	Allocator             *vmidalloc.Allocator
-	TemplatesFolderItemID uuid.UUID
-	TemplateLibrary       inventoryops.ConfiguredFolderReader
-	NetworkScopeReader    podNetworkScopeReader
-	NetworkCatalog        *podnetwork.Catalog
+	PX                 vmProxmox
+	Service            *inventory.Service
+	Authz              vmAuthz
+	Actions            *vmactions.Executor
+	Claims             *vmactions.Claims
+	Audit              *audit.Service
+	Allocator          *vmidalloc.Allocator
+	NetworkScopeReader podNetworkScopeReader
+	NetworkCatalog     *podnetwork.Catalog
 }
 
 // writeActionInProgress writes a deterministic 409 Conflict response when a
@@ -120,23 +110,7 @@ func (h *VMHandler) GetStatuses(c *gin.Context) {
 		return
 	}
 
-	statuses := map[int]string(nil)
-	if h.Notifier != nil {
-		statuses = h.Notifier.Current()
-	} else {
-		vms, err := h.PX.GetVMs(c.Request.Context())
-		if err != nil {
-			httpx.WriteLoggedError(c, http.StatusBadGateway, "failed to fetch VM statuses", "fetch vm statuses", err)
-			return
-		}
-
-		statuses = make(map[int]string, len(vms))
-		for _, vm := range vms {
-			statuses[vm.VMID] = vm.Status
-		}
-	}
-
-	filtered, err := h.Authz.FilterVisibleStatuses(c.Request.Context(), principalID, statuses)
+	filtered, err := h.Authz.FilterVisibleStatuses(c.Request.Context(), principalID, nil)
 	if err != nil {
 		httpx.WriteLoggedError(c, http.StatusInternalServerError, "failed to authorize VM statuses", "filter visible vm statuses", err)
 		return
@@ -163,16 +137,37 @@ func (h *VMHandler) GetResources(c *gin.Context) {
 		return
 	}
 
-	if h.Notifier == nil {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "resource metrics unavailable"})
+	resource, err := h.guestResources(c.Request.Context(), target)
+	if err != nil {
+		httpx.WriteLoggedError(c, http.StatusBadGateway, "failed to load guest metrics", "read guest metrics", err)
 		return
 	}
-
-	resources, ok := h.Notifier.Resources(target.VMID)
-	if !ok {
-		c.JSON(http.StatusNotFound, gin.H{"error": "no resource data available for this VM"})
+	if resource == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "no resource data available for this guest"})
 		return
 	}
+	c.JSON(http.StatusOK, resource)
+}
 
-	c.JSON(http.StatusOK, resources)
+func (h *VMHandler) guestResources(ctx context.Context, target vmactions.Target) (*vmstatus.VMResources, error) {
+	if h.Service != nil && h.Service.Native != nil {
+		item, err := h.Service.Native.Resolve(ctx, target.ItemID)
+		if err != nil {
+			return nil, err
+		}
+		if item.Guest == nil {
+			return nil, nil
+		}
+		return new(vmstatus.FromGuest(*item.Guest)), nil
+	}
+	guests, err := h.PX.GetVMs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, v := range guests {
+		if v.VMID == target.VMID && v.Node == target.Node {
+			return new(vmstatus.FromGuest(v)), nil
+		}
+	}
+	return nil, nil
 }

@@ -1,52 +1,44 @@
 import {
-  Clock01Icon,
   ComputerIcon,
   CopyIcon,
+  Folder01Icon,
   PlayIcon,
 } from "@hugeicons/core-free-icons"
 import {
   catalogCloneSummariesQueryOptions,
   podQuestionActivityQueryOptions,
 } from "@/lib/pods/clone-pod-api"
-import {
-  requestDetailQueryOptions,
-  requesterRequestSummariesQueryOptions,
-  requesterRequestSummaryCountQueryOptions,
-} from "@/lib/requests/requests-api"
-import type { ApiRequestSummary } from "@/lib/requests/request-types"
 import type { ApiTreeNode } from "@/lib/inventory/inventory-types"
 import type { ClonedPodEntry } from "@/lib/dashboard/dashboard-types"
 import type { DashboardStat } from "@/lib/dashboard/dashboard-stat"
 import type { HeatmapColumn } from "@workspace/ui/components/charts/heatmap"
 import type { PodQuestionActivityAnswer } from "@/lib/pods/pod-types"
-import { getDashboardActivityColumns } from "@/components/dashboard/dashboard-requests-columns"
 import { indexInventoryTree } from "@/lib/inventory/inventory-tree"
 import { inventoryTreeQueryOptions } from "@/lib/inventory/inventory-api"
 import { personalPodQueryOptions } from "@/lib/pods/personal-pod-api"
 import { podCatalogQueryOptions } from "@/lib/pods/publish-pod-api"
-import { principalProviderQueryOptions } from "@/lib/principals/principals-api"
 import { useInventoryFavorites } from "@/hooks/inventory/use-inventory-favorites"
 import { useMemo } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { vmStatusQueryOptions } from "@/lib/vms/vm-api"
 
-export function useDashboardHomeData(
-  selectedRequestId: string | null,
-  onOpenRequest: (requestId: string) => void
-) {
+export function useDashboardHomeData() {
   const inventory = useDashboardInventoryData()
-  const profile = useDashboardProfileData()
-  const requests = useDashboardRequestData(
-    selectedRequestId,
-    onOpenRequest,
-    inventory.tree
-  )
   const pods = useDashboardPodData()
 
   const stats: Array<DashboardStat> = [
     {
+      icon: Folder01Icon,
+      label: "Folders",
+      value: formatDashboardStat(
+        inventory.isTreeLoading,
+        inventory.treeError,
+        inventory.folderCount
+      ),
+    },
+    {
       icon: ComputerIcon,
-      label: "Virtual Machines",
+      label: "Virtual machines",
       value: formatDashboardStat(
         inventory.isTreeLoading,
         inventory.treeError,
@@ -71,57 +63,22 @@ export function useDashboardHomeData(
         pods.cloneStatus.entries.length
       ),
     },
-    {
-      icon: Clock01Icon,
-      label: "Pending Requests",
-      value: formatDashboardStat(
-        requests.isPendingCountLoading,
-        requests.pendingCountError,
-        requests.pendingCount
-      ),
-    },
   ]
 
   return {
-    activity: requests.activity,
-    canChangeOwnPassword: profile.canChangeOwnPassword,
     cloneStatus: pods.cloneStatus,
     favorites: inventory.favorites,
-    isLoading:
-      inventory.isPending || requests.isPending || pods.isPrimaryPending,
+    isLoading: inventory.isPending || pods.isPrimaryPending,
     isPersonalPodLoading: pods.isPersonalPodLoading,
-    isRequestDetailLoading: requests.isRequestDetailLoading,
     isTreeLoading: inventory.isTreeLoading,
     personalPodStatus: pods.personalPodStatus,
-    primaryStatsError:
-      inventory.treeError ??
-      inventory.vmStatusError ??
-      requests.pendingCountError ??
-      profile.error,
+    primaryStatsError: inventory.treeError ?? inventory.vmStatusError,
     questionActivity: pods.questionActivity,
     recentPods: pods.recentPods,
-    requestDetail: requests.requestDetail,
-    requestDetailError: requests.requestDetailError,
     stats,
     tree: inventory.tree,
     treeError: inventory.treeError,
     vmStatuses: inventory.vmStatuses,
-  }
-}
-
-function useDashboardProfileData() {
-  const {
-    data: providerCapabilities,
-    error,
-    isLoading,
-  } = useQuery(principalProviderQueryOptions)
-
-  return {
-    canChangeOwnPassword:
-      !isLoading &&
-      !error &&
-      (providerCapabilities?.can_change_own_password ?? false),
-    error,
   }
 }
 
@@ -171,85 +128,10 @@ function useDashboardInventoryData() {
     runningVms,
     tree,
     treeError,
+    folderCount: inventoryStats?.folders,
     vmCount: inventoryStats?.vms,
     vmStatusError,
     vmStatuses,
-  }
-}
-
-function useDashboardRequestData(
-  selectedRequestId: string | null,
-  onOpenRequest: (requestId: string) => void,
-  tree: Array<ApiTreeNode> | undefined
-) {
-  const {
-    data: pendingRequests,
-    error: pendingRequestsError,
-    isPending: isPendingRequestsPending,
-    isLoading: isPendingRequestsLoading,
-  } = useQuery(requesterRequestSummariesQueryOptions("pending"))
-  const {
-    data: pendingCount,
-    error: pendingCountError,
-    isLoading: isPendingCountLoading,
-  } = useQuery(requesterRequestSummaryCountQueryOptions("pending"))
-  const {
-    data: historyRequests,
-    error: historyRequestsError,
-    isPending: isHistoryRequestsPending,
-    isLoading: isHistoryRequestsLoading,
-  } = useQuery(requesterRequestSummariesQueryOptions("history"))
-  const {
-    data: requestDetail,
-    error: requestDetailError,
-    isLoading: isRequestDetailLoading,
-  } = useQuery({
-    ...requestDetailQueryOptions(selectedRequestId ?? ""),
-    enabled: !!selectedRequestId,
-  })
-  const requests = useMemo(() => {
-    if (pendingRequestsError || historyRequestsError) {
-      return []
-    }
-    if (!pendingRequests && isPendingRequestsLoading) {
-      return []
-    }
-    if (!historyRequests && isHistoryRequestsLoading) {
-      return []
-    }
-    return [...(pendingRequests ?? []), ...(historyRequests ?? [])].sort(
-      (left, right) => getRequestSortTime(right) - getRequestSortTime(left)
-    )
-  }, [
-    historyRequests,
-    historyRequestsError,
-    isHistoryRequestsLoading,
-    isPendingRequestsLoading,
-    pendingRequests,
-    pendingRequestsError,
-  ])
-  const activityColumns = useMemo(
-    () =>
-      getDashboardActivityColumns({
-        onOpen: (request) => onOpenRequest(request.id),
-        tree,
-      }),
-    [onOpenRequest, tree]
-  )
-
-  return {
-    activity: {
-      columns: activityColumns,
-      data: requests,
-      error: pendingRequestsError ?? historyRequestsError,
-    },
-    isPending: isPendingRequestsPending || isHistoryRequestsPending,
-    isPendingCountLoading,
-    isRequestDetailLoading,
-    pendingCount,
-    pendingCountError,
-    requestDetail,
-    requestDetailError,
   }
 }
 
@@ -387,12 +269,6 @@ function formatDashboardStat(
     return "—"
   }
   return String(value)
-}
-
-function getRequestSortTime(request: ApiRequestSummary) {
-  const value = request.updated_at ?? request.created_at
-  if (!value) return 0
-  return new Date(value).getTime()
 }
 
 function countAccessibleInventory(nodes: Array<ApiTreeNode>): {

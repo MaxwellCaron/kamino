@@ -49,10 +49,7 @@ WHERE pp.status = 'listed'
           SELECT 1
           FROM published_pod_audience audience
           WHERE audience.pod_id = pp.id
-            AND audience.principal_id IN (
-                SELECT ep.principal_id::UUID
-                FROM get_user_effective_principals(sqlc.arg(principal_id)) AS ep(principal_id)
-            )
+            AND audience.principal_id = ANY(sqlc.arg(subject_ids)::uuid[])
       )
   )
 ORDER BY pp.created_at DESC, lower(pp.title) ASC, pp.title ASC;
@@ -109,10 +106,7 @@ WHERE pp.slug = sqlc.arg(slug)
           SELECT 1
           FROM published_pod_audience audience
           WHERE audience.pod_id = pp.id
-            AND audience.principal_id IN (
-                SELECT ep.principal_id::UUID
-                FROM get_user_effective_principals(sqlc.arg(principal_id)) AS ep(principal_id)
-            )
+            AND audience.principal_id = ANY(sqlc.arg(subject_ids)::uuid[])
       )
   );
 
@@ -226,13 +220,12 @@ INSERT INTO published_pod_vms (
     cpu_count,
     memory_mb,
     disk_gb,
-    allow_mask,
-    deny_mask,
+    role_id,
     is_router,
     segment_key,
     host_octet,
     sort_order
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13);
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12);
 
 -- name: UpdatePublishedPodVM :exec
 UPDATE published_pod_vms
@@ -242,12 +235,11 @@ SET
     cpu_count = $5,
     memory_mb = $6,
     disk_gb = $7,
-    allow_mask = $8,
-    deny_mask = $9,
-    is_router = $10,
-    segment_key = $11,
-    host_octet = $12,
-    sort_order = $13
+    role_id = $8,
+    is_router = $9,
+    segment_key = $10,
+    host_octet = $11,
+    sort_order = $12
 WHERE id = $1
   AND pod_id = $2;
 
@@ -351,8 +343,7 @@ SELECT
     cpu_count,
     memory_mb,
     disk_gb,
-    allow_mask,
-    deny_mask,
+    role_id,
     is_router,
     segment_key,
     host_octet,

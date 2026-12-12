@@ -4,7 +4,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/MaxwellCaron/kamino/internal/proxmox"
 	"github.com/MaxwellCaron/kamino/internal/proxmox/vmstatus"
 )
 
@@ -24,22 +23,6 @@ func unconfirmedVMStatuses(expected map[int]string, statuses map[int]string) []i
 		}
 	}
 	return unconfirmed
-}
-
-func vmResourcesFromProxmoxVM(vm proxmox.VM) vmstatus.VMResources {
-	return vmstatus.VMResources{
-		CPU:       vm.CPU,
-		MaxCPU:    vm.MaxCPU,
-		Mem:       vm.Mem,
-		MaxMem:    vm.MaxMem,
-		Disk:      vm.Disk,
-		MaxDisk:   vm.MaxDisk,
-		NetIn:     vm.NetIn,
-		NetOut:    vm.NetOut,
-		DiskRead:  vm.DiskRead,
-		DiskWrite: vm.DiskWrite,
-		Uptime:    vm.Uptime,
-	}
 }
 
 func clonedPodRuntimeStatus(statuses []string) string {
@@ -70,34 +53,23 @@ func (h *PodsHandler) runtimeForVMIDs(
 	statuses := make(map[int]string, len(vmids))
 	resources := make(map[int]vmstatus.VMResources, len(vmids))
 
-	if h.Notifier != nil {
-		current := h.Notifier.Current()
-		for _, vmid := range vmids {
-			if status, ok := current[vmid]; ok {
-				statuses[vmid] = status
-			}
-			if resource, ok := h.Notifier.Resources(vmid); ok {
-				resources[vmid] = resource
-			}
-		}
-	}
-
-	if len(statuses) == len(uniqueInts(vmids)) {
+	if len(vmids) == 0 {
 		return statuses, resources, nil
 	}
-
+	requested := make(map[int]bool, len(vmids))
+	for _, id := range vmids {
+		requested[id] = true
+	}
 	vms, err := h.PX.GetVMs(ctx)
 	if err != nil {
-		if h.Notifier != nil {
-			return statuses, resources, nil
-		}
 		return nil, nil, err
 	}
 	for _, vm := range vms {
-		statuses[vm.VMID] = vm.Status
-		resources[vm.VMID] = vmResourcesFromProxmoxVM(vm)
+		if requested[vm.VMID] {
+			statuses[vm.VMID] = vm.Status
+			resources[vm.VMID] = vmstatus.FromGuest(vm)
+		}
 	}
-
 	return statuses, resources, nil
 }
 
@@ -107,12 +79,6 @@ func (h *PodsHandler) waitForVMStatuses(
 ) ([]int, error) {
 	if len(expected) == 0 {
 		return nil, nil
-	}
-
-	if h.Notifier != nil {
-		if err := h.Notifier.RefreshUntilStatuses(ctx, expected); err == nil {
-			return nil, nil
-		}
 	}
 
 	deadline := time.After(30 * time.Second)

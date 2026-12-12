@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -17,7 +16,7 @@ import (
 	"github.com/MaxwellCaron/kamino/internal/handlertest"
 	"github.com/MaxwellCaron/kamino/internal/podnetwork"
 	"github.com/MaxwellCaron/kamino/internal/proxmox"
-	"github.com/MaxwellCaron/kamino/internal/proxmox/vmstatus"
+
 	"github.com/MaxwellCaron/kamino/internal/vmactions"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -53,29 +52,8 @@ func TestGetOverview_QEMUIncludesDashboardData(t *testing.T) {
 		},
 	}
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if err := json.NewEncoder(w).Encode(map[string]any{"data": []proxmox.VM{{
-			VMID:   vmid,
-			Node:   "node1",
-			Status: "running",
-			CPU:    0.25,
-			MaxCPU: 4,
-			Mem:    1024,
-			MaxMem: 4096,
-		}}}); err != nil {
-			t.Errorf("encode notifier response: %v", err)
-		}
-	}))
-	defer server.Close()
-
-	notifier := vmstatus.NewNotifier(proxmox.NewHTTPTestClient(server))
-	if err := notifier.RefreshNow(context.Background()); err != nil {
-		t.Fatalf("seed notifier resources: %v", err)
-	}
-
+	px.guests = []proxmox.VM{{VMID: vmid, Node: "node-a", Status: "running", CPU: 0.25, MaxCPU: 4, Mem: 1024, MaxMem: 4096}}
 	h := newVMTestHandler(authz, px)
-	h.Notifier = notifier
 	r := mountVMItemRoute(http.MethodGet, "/inventory/items/:id/vm/overview", principalID, h.GetOverview)
 	w := handlertest.DoJSONRequest(r, http.MethodGet, "/inventory/items/"+itemID.String()+"/vm/overview", "")
 
@@ -91,7 +69,7 @@ func TestGetOverview_QEMUIncludesDashboardData(t *testing.T) {
 		t.Fatalf("networks = %#v, want net0 on vmbr0", response.Networks)
 	}
 	if response.Resources == nil || response.Resources.CPU != 0.25 || response.Resources.MaxCPU != 4 {
-		t.Fatalf("resources = %#v, want cached notifier metrics", response.Resources)
+		t.Fatalf("resources = %#v, want caller-visible metrics", response.Resources)
 	}
 }
 

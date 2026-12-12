@@ -109,9 +109,6 @@ func normalizePublishPodVMs(
 		if _, ok := seen[podVM.ID]; ok {
 			return nil, invalidPublishPod("duplicate VM in publish request")
 		}
-		if err := validatePublishedPodPermissions(vm.Permissions); err != nil {
-			return nil, invalidPublishPod(err.Error())
-		}
 
 		seen[podVM.ID] = struct{}{}
 		vms = append(vms, normalizedPublishPodVM{
@@ -121,8 +118,7 @@ func normalizePublishPodVMs(
 			CPUCount:               podVM.CPUCount,
 			MemoryGB:               podVM.MemoryGB,
 			StorageGB:              podVM.StorageGB,
-			AllowMask:              vm.Permissions.AllowMask,
-			DenyMask:               vm.Permissions.DenyMask,
+			RoleID:                 vm.RoleID,
 			HostOctet:              vm.HostOctet,
 		})
 	}
@@ -220,8 +216,7 @@ func preservePublishedPodTemplateRefs(
 			CPUCount:               existing.CpuCount,
 			MemoryGB:               memoryMBToGB(&existing.MemoryMb),
 			StorageGB:              diskGBToInt(&existing.DiskGb),
-			AllowMask:              requestVM.AllowMask,
-			DenyMask:               requestVM.DenyMask,
+			RoleID:                 requestVM.RoleID,
 			IsRouter:               requestVM.IsRouter,
 			SegmentKey:             requestVM.SegmentKey,
 			HostOctet:              requestVM.HostOctet,
@@ -229,4 +224,30 @@ func preservePublishedPodTemplateRefs(
 	}
 
 	return preserved, nil
+}
+
+// Validate explicit role IDs before creating templates or replacing existing clones.
+func (h *PodsHandler) validatePublishedRoles(ctx context.Context, roles []string) *httpx.RequestError {
+	wanted := make(map[string]bool)
+	for _, role := range roles {
+		if role != "" {
+			wanted[role] = true
+		}
+	}
+	if len(wanted) == 0 {
+		return nil
+	}
+	available, err := h.PX.AccessRoles(ctx)
+	if err != nil {
+		return &httpx.RequestError{Status: http.StatusBadGateway, UserMessage: "failed to read Proxmox roles", Operation: "validate published VM roles", Err: err}
+	}
+	for _, role := range available {
+		delete(wanted, role.RoleID)
+	}
+	for _, role := range roles {
+		if wanted[role] {
+			return invalidPublishPod(fmt.Sprintf("Proxmox role %q is unavailable", role))
+		}
+	}
+	return nil
 }

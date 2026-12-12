@@ -21,7 +21,3 @@ export const directSnapshotSchema = z.object({
     .max(256, "Description must be 256 characters or less"),
   vmstate: z.boolean(),
 })
-
-export const createSnapshotRequestSchema = z.object({
-  snapname: snapshotNameSchema,
-})

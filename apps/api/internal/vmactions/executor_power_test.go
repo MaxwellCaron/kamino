@@ -54,7 +54,9 @@ func TestPowerLimiterBoundsGlobalOverlap(t *testing.T) {
 	target := Target{Node: "node1", VMID: 101, GuestType: proxmox.GuestQEMU}
 	done := make(chan error, workers)
 	for range workers {
-		go func() { done <- executor.PowerAction(context.Background(), target, PowerActionStart) }()
+		go func() {
+			done <- executor.PowerAction(proxmox.WithServiceCredentials(t.Context()), target, PowerActionStart)
+		}()
 	}
 
 	for range 2 {
@@ -94,7 +96,7 @@ func TestPowerActionRejectsInvalidActionBeforeAdmission(t *testing.T) {
 		PowerConfig{Concurrency: 2, TaskTimeout: time.Minute},
 	)
 
-	err := executor.PowerAction(context.Background(), Target{VMID: 1}, PowerAction("pause"))
+	err := executor.PowerAction(proxmox.WithServiceCredentials(t.Context()), Target{VMID: 1}, PowerAction("pause"))
 	if !errors.Is(err, ErrInvalidPowerAction) {
 		t.Fatalf("error = %v, want ErrInvalidPowerAction", err)
 	}
@@ -141,7 +143,7 @@ func TestPowerActionQueuedCancellationDoesNotStartTask(t *testing.T) {
 
 	firstDone := make(chan error, 1)
 	go func() {
-		firstDone <- executor.PowerAction(context.Background(), target, PowerActionStart)
+		firstDone <- executor.PowerAction(proxmox.WithServiceCredentials(t.Context()), target, PowerActionStart)
 	}()
 
 	select {
@@ -150,7 +152,7 @@ func TestPowerActionQueuedCancellationDoesNotStartTask(t *testing.T) {
 		t.Fatal("first power action did not start polling")
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(proxmox.WithServiceCredentials(t.Context()))
 	cancel()
 	err := executor.PowerAction(ctx, target, PowerActionStart)
 	if !errors.Is(err, context.Canceled) {
@@ -202,7 +204,7 @@ func TestPowerActionDrainsAcceptedTaskAfterCallerCancellation(t *testing.T) {
 	executor := NewExecutor(proxmox.NewHTTPTestClient(server), nil, nil,
 		OperationConfig{Concurrency: 2}, PowerConfig{Concurrency: 1, TaskTimeout: time.Minute})
 	target := Target{Node: "node1", VMID: 101, GuestType: proxmox.GuestQEMU}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(proxmox.WithServiceCredentials(t.Context()))
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- executor.PowerAction(ctx, target, PowerActionStart) }()
@@ -254,12 +256,12 @@ func TestPowerActionTimeoutReleasesSlot(t *testing.T) {
 	)
 	target := Target{Node: "node1", VMID: 101, GuestType: proxmox.GuestQEMU}
 
-	err := executor.PowerAction(context.Background(), target, PowerActionStart)
+	err := executor.PowerAction(proxmox.WithServiceCredentials(t.Context()), target, PowerActionStart)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("error = %v, want context.DeadlineExceeded", err)
 	}
 
-	if err := executor.PowerAction(context.Background(), target, PowerActionStart); err != nil {
+	if err := executor.PowerAction(proxmox.WithServiceCredentials(t.Context()), target, PowerActionStart); err != nil {
 		t.Fatalf("second action after timeout release failed: %v", err)
 	}
 }

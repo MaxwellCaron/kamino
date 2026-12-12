@@ -1,25 +1,18 @@
 package inventory
 
 import (
-	"context"
 	"errors"
-	"fmt"
 	"net/http"
-	"strings"
 
 	"github.com/MaxwellCaron/kamino/internal/audit"
 	"github.com/MaxwellCaron/kamino/internal/authorization"
 	"github.com/MaxwellCaron/kamino/internal/handlers/httpx"
 	"github.com/MaxwellCaron/kamino/internal/handlers/inventoryview"
-	"github.com/MaxwellCaron/kamino/internal/inventory"
-	"github.com/MaxwellCaron/kamino/internal/inventoryops"
+	"github.com/MaxwellCaron/kamino/internal/proxmox"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
-
-// inventoryFolderDeletionConcurrencyLimit bounds concurrent guest deletions for generic folder delete.
-const inventoryFolderDeletionConcurrencyLimit = 8
 
 type createFolderRequest struct {
 	ParentID uuid.UUID `json:"parent_id" binding:"required"`
@@ -65,11 +58,16 @@ func (h *InventoryHandler) CreateFolder(c *gin.Context) {
 	}
 
 	id, err := h.Service.CreateFolder(c.Request.Context(), req.ParentID, req.Name)
+	if err != nil && (proxmox.HTTPStatus(err) != 0 || errors.Is(err, proxmox.ErrPoolLeafMustStartWithLetter) || errors.Is(err, proxmox.ErrPoolAlreadyExists)) {
+		writeProviderError(c, err)
+		return
+	}
 	if err != nil {
 		inventoryview.WriteInventoryError(c, err)
 		return
 	}
 
+	h.Service.NotifyInventoryChanged(c.Request.Context(), id)
 	h.Audit.RecordSuccess(c.Request.Context(), audit.EventParams{
 		ActorPrincipalID: &principalID,
 		ActionKind:       "folder.create",
@@ -80,7 +78,7 @@ func (h *InventoryHandler) CreateFolder(c *gin.Context) {
 	c.JSON(http.StatusCreated, gin.H{"id": id})
 }
 
-// RenameFolder renames a folder without changing its identity.
+// RenameFolder updates the comment on the selected Proxmox pool.
 // POST /api/v1/inventory/folders/:id/rename
 func (h *InventoryHandler) RenameFolder(c *gin.Context) {
 	principalID, ok := httpx.CurrentPrincipalID(c)
@@ -115,22 +113,20 @@ func (h *InventoryHandler) RenameFolder(c *gin.Context) {
 		return
 	}
 
-	if err := h.Service.UpdateFolderDetails(c.Request.Context(), id, req.Name, req.Description); err != nil {
-		inventoryview.WriteInventoryError(c, err)
+	if item.Name != req.Name {
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "Proxmox pool IDs cannot be renamed"})
 		return
 	}
-
-	descriptionPresent := req.Description != nil && strings.TrimSpace(*req.Description) != ""
-	h.Audit.RecordSuccess(c.Request.Context(), audit.EventParams{
-		ActorPrincipalID: &principalID,
-		ActionKind:       "folder.rename",
-		TargetKind:       "folder",
-		InventoryItemID:  &id,
-		Metadata: map[string]any{
-			"name":                req.Name,
-			"description_present": descriptionPresent,
-		},
-	})
+	comment := ""
+	if req.Description != nil {
+		comment = *req.Description
+	}
+	if err := h.Native.UpdatePoolDescription(c.Request.Context(), id, comment); err != nil {
+		writeProviderError(c, err)
+		return
+	}
+	h.Service.NotifyInventoryChanged(c.Request.Context(), id)
+	h.Audit.RecordSuccess(c.Request.Context(), audit.EventParams{ActorPrincipalID: &principalID, ActionKind: "pool.comment", TargetKind: "folder", InventoryItemID: &id})
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
@@ -169,6 +165,14 @@ func (h *InventoryHandler) UpdateFolderVMLimit(c *gin.Context) {
 		return
 	}
 
+	if item.ParentID == nil {
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "set quotas on a Proxmox pool"})
+		return
+	}
+	if err := h.Native.EnsureFolder(c.Request.Context(), id); err != nil {
+		writeProviderError(c, err)
+		return
+	}
 	if err := h.Service.UpdateFolderVMLimit(c.Request.Context(), id, req.VMLimit); err != nil {
 		inventoryview.WriteInventoryError(c, err)
 		return
@@ -184,8 +188,7 @@ func (h *InventoryHandler) UpdateFolderVMLimit(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
-// DeleteFolder recursively deletes a folder, its embedded Proxmox VMs/templates,
-// and the folder subtree from inventory.
+// DeleteFolder delegates empty-pool deletion to Proxmox.
 // DELETE /api/v1/inventory/folders/:id
 func (h *InventoryHandler) DeleteFolder(c *gin.Context) {
 	principalID, ok := httpx.CurrentPrincipalID(c)
@@ -219,56 +222,51 @@ func (h *InventoryHandler) DeleteFolder(c *gin.Context) {
 		return
 	}
 
-	plan, err := h.Service.BuildFolderDeletionPlan(c.Request.Context(), id)
+	pool, err := h.Native.Resolve(c.Request.Context(), id)
 	if err != nil {
+		writeProviderError(c, err)
+		return
+	}
+	if pool.PoolID == "" {
+		httpx.WriteForbidden(c)
+		return
+	}
+	if err := h.Service.EnsureInventorySubtreeDeletable(c.Request.Context(), id); err != nil {
 		inventoryview.WriteInventoryError(c, err)
 		return
 	}
-
-	if h.PX == nil && (len(plan.ProxmoxVMs) > 0 || len(plan.ProxmoxPools) > 0) {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "proxmox client unavailable"})
+	if err := h.Native.DeletePool(c.Request.Context(), pool); err != nil {
+		writeProviderError(c, err)
 		return
 	}
-
-	var metadataErr error
-	cbs := inventoryops.ProxmoxFolderResourceDeletionCallbacks(h.PX, func(ctx context.Context) error {
-		metadataErr = h.Service.DeleteFolder(ctx, id)
-		return metadataErr
-	})
-	baseDeleteVM := cbs.DeleteVM
-	cbs.DeleteVM = func(ctx context.Context, vm inventory.FolderDeletionVM) error {
-		if err := baseDeleteVM(ctx, vm); err != nil {
-			kind := "VM"
-			if vm.IsTemplate {
-				kind = "template"
-			}
-			return fmt.Errorf("failed to delete %s %q (%d): %w", kind, vm.Name, vm.VMID, err)
-		}
-		h.Audit.RecordSuccess(ctx, audit.EventParams{
-			ActorPrincipalID: &principalID,
-			ActionKind:       "vm.delete",
-			TargetKind:       "vm",
-			InventoryItemID:  &vm.InventoryItemID,
-		})
-		return nil
-	}
-
-	if err := inventoryops.RunFolderResourceDeletion(c.Request.Context(), plan, inventoryFolderDeletionConcurrencyLimit, cbs); err != nil {
-		if metadataErr != nil {
-			inventoryview.WriteInventoryError(c, metadataErr)
-			return
-		}
-		httpx.LogRequestError(c, fmt.Sprintf("delete inventory folder id=%s", id), err)
-		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
-		return
-	}
-
-	h.Audit.RecordSuccess(c.Request.Context(), audit.EventParams{
-		ActorPrincipalID: &principalID,
-		ActionKind:       "folder.delete",
-		TargetKind:       "folder",
-		InventoryItemID:  &id,
-		Metadata:         map[string]any{"vm_count": len(plan.ProxmoxVMs)},
-	})
+	h.Service.NotifyInventoryChanged(c.Request.Context(), id)
+	h.Audit.RecordSuccess(c.Request.Context(), audit.EventParams{ActorPrincipalID: &principalID, ActionKind: "pool.delete", TargetKind: "folder", InventoryItemID: &id})
 	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+func writeProviderError(c *gin.Context, err error) {
+	if errors.Is(err, proxmox.ErrPoolNotEmpty) || errors.Is(err, proxmox.ErrPoolAlreadyExists) {
+		httpx.WriteConflict(c, err.Error())
+		return
+	}
+	if errors.Is(err, proxmox.ErrPoolLeafMustStartWithLetter) {
+		httpx.WriteInvalidRequest(c, err.Error())
+		return
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "resource unavailable"})
+		return
+	}
+	switch proxmox.HTTPStatus(err) {
+	case http.StatusForbidden:
+		httpx.WriteForbidden(c)
+	case http.StatusUnauthorized:
+		httpx.WriteUnauthorized(c)
+	case http.StatusNotFound:
+		c.JSON(http.StatusNotFound, gin.H{"error": "resource no longer available"})
+	case http.StatusBadRequest:
+		httpx.WriteLoggedError(c, http.StatusUnprocessableEntity, "Proxmox rejected the resource change", "update provider resource", err)
+	default:
+		httpx.WriteLoggedError(c, http.StatusBadGateway, "Proxmox could not complete the operation", "access provider resource", err)
+	}
 }

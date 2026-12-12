@@ -9,7 +9,6 @@ import (
 
 	"github.com/MaxwellCaron/kamino/database"
 	"github.com/MaxwellCaron/kamino/internal/audit"
-	"github.com/MaxwellCaron/kamino/internal/authorization"
 	"github.com/MaxwellCaron/kamino/internal/inventory"
 	"github.com/MaxwellCaron/kamino/internal/names"
 	"github.com/MaxwellCaron/kamino/internal/podnetworkallocation"
@@ -45,7 +44,7 @@ type ProvisionRouterRequest struct {
 
 type Runtime interface {
 	BeginProvision(context.Context, uuid.UUID) (context.Context, func(), error)
-	SetProvisionFolder(context.Context, uuid.UUID) error
+	CreateProvisionPool(context.Context, uuid.UUID, string) (uuid.UUID, error)
 	ResolveProvisionContext(ctx context.Context) (ProvisionContext, error)
 	ProvisionRouter(ctx context.Context, req ProvisionRouterRequest) error
 	CleanupFailedProvision(ctx context.Context, folderID uuid.UUID)
@@ -59,8 +58,7 @@ type store interface {
 
 type inventoryOps interface {
 	ChildFolderExists(ctx context.Context, parentID uuid.UUID, name string) (bool, error)
-	CreateFolder(ctx context.Context, parentID uuid.UUID, name string) (uuid.UUID, error)
-	ReplaceInventoryACL(ctx context.Context, itemID uuid.UUID, entries []inventory.ACLEntryInput) error
+
 	SetFolderDescription(ctx context.Context, id uuid.UUID, description string) error
 }
 
@@ -159,12 +157,8 @@ func (s *Service) ProvisionPersonalPod(
 		return uuid.Nil, err
 	}
 	defer finishReview()
-	folderID, err := s.inventory.CreateFolder(ctx, provisionCtx.RootFolderID, folderName)
+	folderID, err := s.runtime.CreateProvisionPool(ctx, provisionCtx.RootFolderID, folderName)
 	if err != nil {
-		return uuid.Nil, mapInventoryError(err)
-	}
-
-	if err := s.runtime.SetProvisionFolder(ctx, folderID); err != nil {
 		return uuid.Nil, err
 	}
 	recordFailure := func(failure error) {
@@ -177,17 +171,6 @@ func (s *Service) ProvisionPersonalPod(
 			TargetKind:       "folder",
 			InventoryItemID:  &folderID,
 		}, failure.Error())
-	}
-
-	if err := s.inventory.ReplaceInventoryACL(ctx, folderID, []inventory.ACLEntryInput{{
-		PrincipalID: userPrincipalID,
-		Effect:      database.InventoryAceEffectAllow,
-		Permissions: int64(authorization.FullAccessMask),
-	}}); err != nil {
-		appErr := wrapError(KindInternal, "failed to apply personal pod permissions", "replace personal pod folder ACL", err)
-		recordFailure(appErr)
-		s.runtime.CleanupFailedProvision(ctx, folderID)
-		return uuid.Nil, appErr
 	}
 
 	row, err := s.store.InsertPersonalPod(ctx, database.InsertPersonalPodParams{
@@ -332,7 +315,7 @@ func personalPodFolderName(username string) string {
 	lastDash := false
 
 	for _, r := range trimmed {
-		allowed := unicode.IsLetter(r) || unicode.IsDigit(r) || r == '-'
+		allowed := (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-'
 		if allowed {
 			builder.WriteRune(r)
 			lastDash = false

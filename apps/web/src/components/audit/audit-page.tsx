@@ -48,7 +48,7 @@ export function AuditPage() {
                 </h1>
               </CardTitle>
               <CardDescription>
-                Direct VM and pod actions performed outside request workflows.
+                Recorded virtual machine and pod actions.
               </CardDescription>
             </CardHeader>
             <CardContent className="px-0">

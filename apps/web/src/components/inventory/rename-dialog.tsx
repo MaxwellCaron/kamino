@@ -79,12 +79,12 @@ export function RenameDialog(props: RenameDialogProps) {
         }
       case "rename-folder":
         return {
-          title: "Edit Folder",
-          description: `Update the name and description for folder "${currentName}".`,
-          submitLabel: "Save Folder",
+          title: "Edit Pool Description",
+          description: `Update the description for pool "${currentName}".`,
+          submitLabel: "Save",
           placeholder: "Folder",
           icon: PencilEdit01Icon,
-          schema: folderNameSchema,
+          schema: z.string(),
         }
       case "rename-item":
         return {
@@ -175,6 +175,7 @@ export function RenameDialog(props: RenameDialogProps) {
                   <FieldLabel htmlFor="name">Name</FieldLabel>
                   <Input
                     id="name"
+                    readOnly={mode === "rename-folder"}
                     placeholder={ui.placeholder}
                     value={field.state.value}
                     onChange={(event) =>

@@ -78,6 +78,23 @@ func (s *Service) EnsureFolderPath(ctx context.Context, path []string) (uuid.UUI
 }
 
 func (s *Service) EnsureFolderPathWithDescription(ctx context.Context, path []string, description *string) (uuid.UUID, error) {
+	if s.Native != nil {
+		current, err := s.nativeRoot(ctx)
+		if err != nil {
+			return uuid.Nil, err
+		}
+		for index, segment := range path {
+			var comment *string
+			if index == len(path)-1 {
+				comment = description
+			}
+			current, err = s.EnsureChildFolderWithDescription(ctx, current, segment, comment)
+			if err != nil {
+				return uuid.Nil, err
+			}
+		}
+		return current, nil
+	}
 	normalizedPath, err := normalizeFolderPath(path)
 	if err != nil {
 		return uuid.Nil, err
@@ -161,6 +178,16 @@ func (s *Service) EnsureChildFolderWithDescription(
 		return uuid.Nil, err
 	}
 
+	if s.Native != nil {
+		id, found, err := s.nativeChild(ctx, parentID, normalizedName)
+		if err != nil {
+			return uuid.Nil, err
+		}
+		if found {
+			return id, s.Native.EnsureFolder(ctx, id)
+		}
+		return s.Native.CreatePool(ctx, parentID, normalizedName, normalizedDescription)
+	}
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return uuid.Nil, err
@@ -198,6 +225,20 @@ func (s *Service) FindFolderPath(ctx context.Context, path []string) (uuid.UUID,
 		return uuid.Nil, false, err
 	}
 
+	if s.Native != nil {
+		id, err := s.nativeRoot(ctx)
+		if err != nil {
+			return uuid.Nil, false, err
+		}
+		for _, name := range normalizedPath {
+			child, found, err := s.nativeChild(ctx, id, name)
+			if err != nil || !found {
+				return uuid.Nil, false, err
+			}
+			id = child
+		}
+		return id, true, nil
+	}
 	rows, err := database.New(s.db).GetAllInventoryItems(ctx)
 	if err != nil {
 		return uuid.Nil, false, err
@@ -242,6 +283,10 @@ func (s *Service) ChildFolderExists(ctx context.Context, parentID uuid.UUID, nam
 		return false, err
 	}
 
+	if s.Native != nil {
+		_, found, err := s.nativeChild(ctx, parentID, name)
+		return found, err
+	}
 	_, err := database.New(s.db).GetChildFolderByName(ctx, database.GetChildFolderByNameParams{
 		ParentID: &parentID,
 		Name:     name,
@@ -256,6 +301,16 @@ func (s *Service) ChildFolderExists(ctx context.Context, parentID uuid.UUID, nam
 }
 
 func (s *Service) ResolveFolderPlacement(ctx context.Context, id uuid.UUID) (FolderPlacement, error) {
+	if s.Native != nil {
+		item, err := s.Native.Resolve(ctx, id)
+		if err != nil {
+			return FolderPlacement{}, err
+		}
+		if item.Kind != database.InventoryItemKindFolder {
+			return FolderPlacement{}, ErrInventoryTargetNotFolder
+		}
+		return FolderPlacement{FolderID: id, PoolID: item.PoolID}, nil
+	}
 	binding, err := s.FolderPoolBinding(ctx, id)
 	if err != nil {
 		return FolderPlacement{}, err
@@ -266,4 +321,30 @@ func (s *Service) ResolveFolderPlacement(ctx context.Context, id uuid.UUID) (Fol
 func isUniqueViolation(err error) bool {
 	var pgErr *pgconn.PgError
 	return errors.As(err, &pgErr) && pgErr.Code == "23505"
+}
+
+func (s *Service) nativeRoot(ctx context.Context) (uuid.UUID, error) {
+	snapshot, err := s.Native.List(ctx)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	for _, item := range snapshot.Items {
+		if item.Path == "/" {
+			return item.ID, nil
+		}
+	}
+	return uuid.Nil, ErrInventoryFolderNotFound
+}
+
+func (s *Service) nativeChild(ctx context.Context, parent uuid.UUID, name string) (uuid.UUID, bool, error) {
+	snapshot, err := s.Native.List(ctx)
+	if err != nil {
+		return uuid.Nil, false, err
+	}
+	for _, item := range snapshot.Items {
+		if item.Kind == database.InventoryItemKindFolder && item.ParentID != nil && *item.ParentID == parent && item.Name == name {
+			return item.ID, true, nil
+		}
+	}
+	return uuid.Nil, false, nil
 }

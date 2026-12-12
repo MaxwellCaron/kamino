@@ -143,8 +143,8 @@ function VmDashboardContent({
           isTemplate={isTemplate}
           permissions={{
             canView: capabilities.viewSnapshots.enabled,
-            canManage: capabilities.snapshot.mode === "direct",
-            canRequest: capabilities.snapshot.mode === "request",
+            canManage: capabilities.snapshot.enabled,
+            canRollback: capabilities.rollbackSnapshot.enabled,
           }}
         />
       ) : null}

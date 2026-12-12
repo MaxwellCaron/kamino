@@ -25,19 +25,16 @@ SELECT
     cp.updated_at
 FROM cloned_pods cp
 WHERE cp.id = $1
-  AND cp.user_principal_id IN (
-      SELECT ep.principal_id::UUID
-      FROM get_user_effective_principals($2) AS ep(principal_id)
-  )
+  AND cp.user_principal_id = ANY($2::uuid[])
 `
 
 type GetAccessibleClonedPodByIDParams struct {
-	ID          uuid.UUID `json:"id"`
-	PrincipalID uuid.UUID `json:"principal_id"`
+	ID         uuid.UUID   `json:"id"`
+	SubjectIds []uuid.UUID `json:"subject_ids"`
 }
 
 func (q *Queries) GetAccessibleClonedPodByID(ctx context.Context, arg GetAccessibleClonedPodByIDParams) (ClonedPods, error) {
-	row := q.db.QueryRow(ctx, getAccessibleClonedPodByID, arg.ID, arg.PrincipalID)
+	row := q.db.QueryRow(ctx, getAccessibleClonedPodByID, arg.ID, arg.SubjectIds)
 	var i ClonedPods
 	err := row.Scan(
 		&i.ID,
@@ -66,23 +63,21 @@ SELECT
     cp.updated_at
 FROM cloned_pods cp
 WHERE cp.pod_id = $1
-  AND cp.user_principal_id IN (
-      SELECT ep.principal_id::UUID
-      FROM get_user_effective_principals($2) AS ep(principal_id)
-  )
+  AND cp.user_principal_id = ANY($2::uuid[])
 ORDER BY
-    CASE WHEN cp.user_principal_id = $2 THEN 0 ELSE 1 END,
+    CASE WHEN cp.user_principal_id = $3 THEN 0 ELSE 1 END,
     cp.created_at DESC
 LIMIT 1
 `
 
 type GetAccessibleClonedPodByPodIDParams struct {
-	PodID       uuid.UUID `json:"pod_id"`
-	PrincipalID uuid.UUID `json:"principal_id"`
+	PodID       uuid.UUID   `json:"pod_id"`
+	SubjectIds  []uuid.UUID `json:"subject_ids"`
+	PrincipalID uuid.UUID   `json:"principal_id"`
 }
 
 func (q *Queries) GetAccessibleClonedPodByPodID(ctx context.Context, arg GetAccessibleClonedPodByPodIDParams) (ClonedPods, error) {
-	row := q.db.QueryRow(ctx, getAccessibleClonedPodByPodID, arg.PodID, arg.PrincipalID)
+	row := q.db.QueryRow(ctx, getAccessibleClonedPodByPodID, arg.PodID, arg.SubjectIds, arg.PrincipalID)
 	var i ClonedPods
 	err := row.Scan(
 		&i.ID,
@@ -398,10 +393,7 @@ LEFT JOIN principal_pod_question_answers answer
   ON answer.principal_id = $1
  AND answer.source_question_id = question.id
 WHERE cp.pod_id = ANY($2::UUID[])
-  AND cp.user_principal_id IN (
-      SELECT ep.principal_id::UUID
-      FROM get_user_effective_principals($1) AS ep(principal_id)
-  )
+  AND cp.user_principal_id = ANY($3::uuid[])
 GROUP BY
     cp.id,
     cp.pod_id,
@@ -416,6 +408,7 @@ ORDER BY
 type ListAccessibleClonedPodSummariesByPodIDsParams struct {
 	PrincipalID uuid.UUID   `json:"principal_id"`
 	Column1     []uuid.UUID `json:"column_1"`
+	SubjectIds  []uuid.UUID `json:"subject_ids"`
 }
 
 type ListAccessibleClonedPodSummariesByPodIDsRow struct {
@@ -428,7 +421,7 @@ type ListAccessibleClonedPodSummariesByPodIDsRow struct {
 }
 
 func (q *Queries) ListAccessibleClonedPodSummariesByPodIDs(ctx context.Context, arg ListAccessibleClonedPodSummariesByPodIDsParams) ([]ListAccessibleClonedPodSummariesByPodIDsRow, error) {
-	rows, err := q.db.Query(ctx, listAccessibleClonedPodSummariesByPodIDs, arg.PrincipalID, arg.Column1)
+	rows, err := q.db.Query(ctx, listAccessibleClonedPodSummariesByPodIDs, arg.PrincipalID, arg.Column1, arg.SubjectIds)
 	if err != nil {
 		return nil, err
 	}
@@ -670,8 +663,7 @@ SELECT
     cpu_count,
     memory_mb,
     disk_gb,
-    allow_mask,
-    deny_mask,
+    role_id,
     is_router,
     segment_key,
     host_octet,
@@ -689,8 +681,7 @@ type ListPublishedPodVMsForCloneRow struct {
 	CpuCount              int32     `json:"cpu_count"`
 	MemoryMb              int32     `json:"memory_mb"`
 	DiskGb                float64   `json:"disk_gb"`
-	AllowMask             int64     `json:"allow_mask"`
-	DenyMask              int64     `json:"deny_mask"`
+	RoleID                string    `json:"role_id"`
 	IsRouter              bool      `json:"is_router"`
 	SegmentKey            *string   `json:"segment_key"`
 	HostOctet             *int32    `json:"host_octet"`
@@ -714,8 +705,7 @@ func (q *Queries) ListPublishedPodVMsForClone(ctx context.Context, podID uuid.UU
 			&i.CpuCount,
 			&i.MemoryMb,
 			&i.DiskGb,
-			&i.AllowMask,
-			&i.DenyMask,
+			&i.RoleID,
 			&i.IsRouter,
 			&i.SegmentKey,
 			&i.HostOctet,

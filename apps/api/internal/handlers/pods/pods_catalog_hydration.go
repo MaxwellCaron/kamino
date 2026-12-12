@@ -72,13 +72,26 @@ func (h *PodsHandler) hydratePublishedPodClones(
 }
 
 func (h *PodsHandler) unavailableTemplates(ctx context.Context, q *database.Queries, ids []uuid.UUID) (map[uuid.UUID]bool, error) {
-	rows, err := q.ListPodsWithUnavailableTemplates(ctx, database.ListPodsWithUnavailableTemplatesParams{PodIds: ids, RouterTemplateID: h.RouterTemplateItemID})
+	rows, err := q.ListPodTemplateReferences(ctx, database.ListPodTemplateReferencesParams{PodIds: ids, RouterTemplateID: h.RouterTemplateItemID})
 	if err != nil {
 		return nil, err
 	}
-	unavailable := make(map[uuid.UUID]bool, len(rows))
-	for _, id := range rows {
+	snapshot, err := h.Authz.Native.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	unavailable := make(map[uuid.UUID]bool, len(ids))
+	for _, id := range ids {
 		unavailable[id] = true
+	}
+	for _, row := range rows {
+		delete(unavailable, row.PodID)
+	}
+	for _, row := range rows {
+		item, err := snapshot.Item(row.ItemID)
+		if err != nil || item.Guest == nil || !item.Guest.IsTemplate() {
+			unavailable[row.PodID] = true
+		}
 	}
 	return unavailable, nil
 }

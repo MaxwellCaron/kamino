@@ -1,7 +1,6 @@
 package pods
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -293,7 +292,7 @@ func TestConfigurePodRouterCloudInitUsesSharedPowerConcurrency(t *testing.T) {
 
 	blockerDone := make(chan error, 1)
 	go func() {
-		blockerDone <- executor.PowerAction(context.Background(), vmactions.Target{
+		blockerDone <- executor.PowerAction(podTestUserContext(t), vmactions.Target{
 			Node:      testRouterNode,
 			VMID:      testBlockedPowerVM,
 			GuestType: proxmox.GuestQEMU,
@@ -309,7 +308,7 @@ func TestConfigurePodRouterCloudInitUsesSharedPowerConcurrency(t *testing.T) {
 	configDone := make(chan *httpx.RequestError, 1)
 	go func() {
 		configDone <- handler.configurePodRouterCloudInit(
-			context.Background(),
+			podTestUserContext(t),
 			testRouterCloudInitConfig(),
 			testRouterCloudInitTargets(),
 		)
@@ -372,7 +371,7 @@ func TestConfigurePodRouterCloudInitOverlapsOperationSlot(t *testing.T) {
 	)
 	handler := newRouterCloudInitTestHandler(client, executor)
 
-	releaseOperation, err := executor.AcquireOperationSlot(context.Background())
+	releaseOperation, err := executor.AcquireOperationSlot(podTestUserContext(t))
 	if err != nil {
 		t.Fatalf("AcquireOperationSlot() error = %v", err)
 	}
@@ -381,7 +380,7 @@ func TestConfigurePodRouterCloudInitOverlapsOperationSlot(t *testing.T) {
 	configDone := make(chan *httpx.RequestError, 1)
 	go func() {
 		configDone <- handler.configurePodRouterCloudInit(
-			context.Background(),
+			podTestUserContext(t),
 			testRouterCloudInitConfig(),
 			testRouterCloudInitTargets(),
 		)
@@ -437,7 +436,7 @@ func TestConfigurePodRouterCloudInitRequiresActions(t *testing.T) {
 	}
 
 	reqErr := handler.configurePodRouterCloudInit(
-		context.Background(),
+		podTestUserContext(t),
 		testRouterCloudInitConfig(),
 		testRouterCloudInitTargets(),
 	)
@@ -516,7 +515,7 @@ func TestConfigureProfileNetworkAttachmentsUsesCloneTargetWANBridge(t *testing.T
 	}
 
 	reqErr := handler.configureProfileNetworkAttachments(
-		context.Background(),
+		podTestUserContext(t),
 		cloneTarget,
 		podnetwork.ProfileLANRouterV1,
 		24,

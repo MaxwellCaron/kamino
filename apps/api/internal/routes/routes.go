@@ -11,7 +11,6 @@ import (
 	podshttp "github.com/MaxwellCaron/kamino/internal/handlers/pods"
 	principalshttp "github.com/MaxwellCaron/kamino/internal/handlers/principals"
 	proxmoxadminhttp "github.com/MaxwellCaron/kamino/internal/handlers/proxmoxadmin"
-	requestshttp "github.com/MaxwellCaron/kamino/internal/handlers/requests"
 	sdnhttp "github.com/MaxwellCaron/kamino/internal/handlers/sdn"
 	streamshttp "github.com/MaxwellCaron/kamino/internal/handlers/streams"
 	vmshttp "github.com/MaxwellCaron/kamino/internal/handlers/vms"
@@ -34,9 +33,7 @@ func RegisterRoutes(
 	sdn *sdnhttp.SDNHandler,
 	principals *principalshttp.PrincipalsHandler,
 	authz *principalshttp.AuthorizationHandler,
-	requests *requestshttp.RequestsHandler,
 	events *streamshttp.EventsHandler,
-	proxmoxSync *proxmoxadminhttp.ProxmoxSyncHandler,
 	metrics *proxmoxadminhttp.MetricsHandler,
 	auditHandler *audithttp.AuditHandler,
 ) {
@@ -81,6 +78,7 @@ func RegisterRoutes(
 
 	protected.GET("/inventory/tree", inventory.GetTree)
 	protected.GET("/inventory/items/:id", inventory.GetItem)
+	protected.GET("/access/roles", inventory.ListAccessRoles)
 	protected.GET("/inventory/items/:id/acl", inventory.GetACL)
 	protected.PUT("/inventory/items/:id/acl", inventory.UpdateACL)
 	protected.POST("/inventory/move", inventory.MoveItem)
@@ -88,9 +86,6 @@ func RegisterRoutes(
 	protected.POST("/inventory/folders", inventory.CreateFolder)
 	protected.POST("/inventory/folders/:id/rename", inventory.RenameFolder)
 	protected.PUT("/inventory/folders/:id/vm-limit", inventory.UpdateFolderVMLimit)
-	protected.GET("/inventory/folders/:id/proxmox-pool", inventory.GetFolderPoolBinding)
-	protected.PUT("/inventory/folders/:id/proxmox-pool", inventory.SetFolderPoolBinding)
-	protected.POST("/inventory/folders/:id/ensure-proxmox-pool", inventory.EnsureFolderProxmoxPool)
 	protected.DELETE("/inventory/folders/:id", inventory.DeleteFolder)
 
 	protected.GET("/vms/status", vm.GetStatuses)
@@ -178,51 +173,15 @@ func RegisterRoutes(
 		protected.PUT("/principals/groups/:id/management-access", authz.UpdateManagementACLForGroup)
 	}
 
-	if requests != nil {
-		protected.GET("/requests", requests.List)
-		protected.GET("/requests/counts", requests.Counts)
-		protected.GET("/requests/mine", requests.ListMine)
-		protected.POST("/requests/personal-pod", requests.SubmitPersonalPod)
-		protected.POST("/requests/inventory/items/:id/vm/power", requests.SubmitInventoryPower)
-		protected.POST("/requests/inventory/items/:id/vm/snapshots", requests.SubmitInventorySnapshotCreate)
-		protected.POST("/requests/inventory/items/:id/vm/snapshots/rollback", requests.SubmitInventorySnapshotRollback)
-		protected.GET("/requests/:id", requests.Get)
-		protected.POST("/requests/approve", requests.Approve)
-		protected.POST("/requests/deny", requests.Deny)
-		protected.POST("/requests/:id/cancel", requests.Cancel)
-	}
-
-	if proxmoxSync != nil {
-		protected.GET("/admin/proxmox/sync/preview", proxmoxSync.Preview)
-		protected.POST("/admin/proxmox/sync/apply", proxmoxSync.Apply)
-	}
-
 	if auditHandler != nil {
 		protected.GET("/admin/audit/actions", auditHandler.List)
 	}
 
 	if principals != nil {
-		protected.GET("/principals/provider", principals.GetProvider)
 		protected.GET("/principals/users", principals.ListUsers)
-		protected.POST("/principals/users", principals.CreateUser)
-		protected.DELETE("/principals/users", principals.DeleteUsers)
-		protected.PUT("/principals/users/:id", principals.UpdateUser)
-		protected.POST("/principals/users/:id/password", principals.SetPassword)
-		protected.POST("/principals/self/password", principals.ChangeOwnPassword)
-		protected.POST("/principals/users/:id/enable", principals.EnableUser)
-		protected.POST("/principals/users/:id/disable", principals.DisableUser)
 		protected.GET("/principals/users/:id/groups", principals.GetUserGroups)
-		protected.PUT("/principals/users/:id/groups", principals.SetUserGroups)
-
 		protected.GET("/principals/groups", principals.ListGroups)
-		protected.POST("/principals/groups", principals.CreateGroup)
-		protected.DELETE("/principals/groups", principals.DeleteGroups)
-		protected.PUT("/principals/groups/:id", principals.UpdateGroup)
 		protected.GET("/principals/groups/:id/members", principals.GetGroupMembers)
-		protected.POST("/principals/groups/:id/members", principals.AddGroupMembers)
-		protected.DELETE("/principals/groups/:id/members", principals.RemoveGroupMembers)
-
-		protected.POST("/principals/sync", principals.TriggerSync)
 	}
 
 	protected.POST("/inventory/items/:id/vm/vnc/proxy", vnc.PostProxy)

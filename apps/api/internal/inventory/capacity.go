@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/MaxwellCaron/kamino/database"
+	"github.com/MaxwellCaron/kamino/internal/proxmox"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -54,6 +55,26 @@ func (s *Service) EnsureFolderHasVMCapacity(ctx context.Context, folderID uuid.U
 		return nil
 	}
 
+	if s.Native != nil && proxmox.SessionCacheKey(ctx) != "" {
+		if err := s.Native.EnsureFolder(ctx, folderID); err != nil {
+			return err
+		}
+		item, err := s.Native.Resolve(ctx, folderID)
+		if err != nil {
+			return err
+		}
+		if item.EffectiveVmLimit <= 0 {
+			return nil
+		}
+		count, err := s.Native.PoolGuestCount(ctx, item.PoolID)
+		if err != nil {
+			return err
+		}
+		if count+addedVMCount > item.EffectiveVmLimit {
+			return ErrInventoryFolderLimitExceeded
+		}
+		return nil
+	}
 	rows, err := database.New(s.db).GetAllInventoryItems(ctx)
 	if err != nil {
 		return err
@@ -93,6 +114,18 @@ func (s *Service) ReserveFolderVMCapacity(ctx context.Context, folderID uuid.UUI
 		return nil, nil
 	}
 
+	native := s.Native != nil && proxmox.SessionCacheKey(ctx) != ""
+	poolID := ""
+	if native {
+		item, err := s.Native.Resolve(ctx, folderID)
+		if err != nil {
+			return nil, err
+		}
+		poolID = item.PoolID
+		if err := s.Native.EnsureFolder(ctx, folderID); err != nil {
+			return nil, err
+		}
+	}
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return nil, err
@@ -113,13 +146,23 @@ func (s *Service) ReserveFolderVMCapacity(ctx context.Context, folderID uuid.UUI
 	}
 
 	var effectiveLimit int32
-	err = tx.QueryRow(ctx, `SELECT COALESCE(inventory_folder_effective_vm_limit($1), 0)::INTEGER`, folderID).Scan(&effectiveLimit)
+	if native {
+		effectiveLimit, err = q.NativeFolderEffectiveLimit(ctx, poolID)
+	} else {
+		err = tx.QueryRow(ctx, `SELECT COALESCE(inventory_folder_effective_vm_limit($1), 0)::INTEGER`, folderID).Scan(&effectiveLimit)
+	}
 	if err != nil {
 		return nil, err
 	}
 
 	var currentCount int32
-	err = tx.QueryRow(ctx, `SELECT inventory_folder_vm_count($1, NULL)::INTEGER`, folderID).Scan(&currentCount)
+	if native {
+		if effectiveLimit > 0 {
+			currentCount, err = s.Native.PoolGuestCount(ctx, poolID)
+		}
+	} else {
+		err = tx.QueryRow(ctx, `SELECT inventory_folder_vm_count($1, NULL)::INTEGER`, folderID).Scan(&currentCount)
+	}
 	if err != nil {
 		return nil, err
 	}

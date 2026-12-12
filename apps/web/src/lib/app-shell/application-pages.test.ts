@@ -12,7 +12,6 @@ function actions() {
     navigateToPage: vi.fn(),
     navigateToPod: vi.fn(),
     navigateToPublishedPod: vi.fn(),
-    navigateToRequests: vi.fn(),
     navigateToSdn: vi.fn(),
     navigateToUsers: vi.fn(),
     navigateToGroups: vi.fn(),
@@ -25,7 +24,6 @@ const managerPaths = [
   "/pods/create",
   "/pods/publish",
   "/pods/published",
-  "/manager/requests",
   "/manager/docs",
 ]
 const adminPaths = [
@@ -33,7 +31,6 @@ const adminPaths = [
   "/admin/sdn",
   "/admin/principals/users",
   "/admin/principals/groups",
-  "/admin/proxmox-sync",
   "/admin/audit",
   "/admin/docs",
 ]

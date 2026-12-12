@@ -20,15 +20,16 @@ import (
 )
 
 type publishPodVMOption struct {
-	ID          uuid.UUID                      `json:"id"`
-	Name        string                         `json:"name"`
-	GuestType   string                         `json:"guest_type"`
-	CPUCount    int32                          `json:"cpuCount"`
-	MemoryGB    int32                          `json:"memoryGb"`
-	StorageGB   int32                          `json:"storageGb"`
-	IsRouter    bool                           `json:"is_router,omitempty"`
-	SegmentKey  *string                        `json:"segment_key,omitempty"`
-	Permissions publishedPodPermissionResponse `json:"permissions"`
+	ID         uuid.UUID `json:"id"`
+	Name       string    `json:"name"`
+	GuestType  string    `json:"guest_type"`
+	CPUCount   int32     `json:"cpuCount"`
+	MemoryGB   int32     `json:"memoryGb"`
+	StorageGB  int32     `json:"storageGb"`
+	IsRouter   bool      `json:"is_router,omitempty"`
+	SegmentKey *string   `json:"segment_key,omitempty"`
+
+	RoleID string `json:"role_id"`
 }
 
 type publishPodFolderOption struct {
@@ -47,21 +48,17 @@ type publishPodPrincipalRequest struct {
 	Description string `json:"description"`
 }
 
-type publishPodPermissionRequest struct {
-	AllowMask int64 `json:"allowMask"`
-	DenyMask  int64 `json:"denyMask"`
-}
-
 type publishPodVMRequest struct {
-	ID          string                      `json:"id"`
-	Name        string                      `json:"name"`
-	CPUCount    int32                       `json:"cpuCount"`
-	MemoryGB    int32                       `json:"memoryGb"`
-	StorageGB   int32                       `json:"storageGb"`
-	IsRouter    bool                        `json:"is_router"`
-	SegmentKey  *string                     `json:"segment_key"`
-	HostOctet   *int32                      `json:"host_octet"`
-	Permissions publishPodPermissionRequest `json:"permissions"`
+	ID         string  `json:"id"`
+	Name       string  `json:"name"`
+	CPUCount   int32   `json:"cpuCount"`
+	MemoryGB   int32   `json:"memoryGb"`
+	StorageGB  int32   `json:"storageGb"`
+	IsRouter   bool    `json:"is_router"`
+	SegmentKey *string `json:"segment_key"`
+	HostOctet  *int32  `json:"host_octet"`
+
+	RoleID string `json:"role_id"`
 }
 
 type publishPodQuestionRequest struct {
@@ -97,14 +94,6 @@ type publishPodRequest struct {
 type updatePublishedPodStatusRequest struct {
 	Status string `json:"status" binding:"required"`
 }
-
-const defaultPublishedPodVMAllowMask = int64(
-	authorization.View |
-		authorization.ConsoleVM |
-		authorization.PowerVM |
-		authorization.ViewSnapshots |
-		authorization.SnapshotVM,
-)
 
 // deletePublishedPodMetadata deletes the catalog row before the source folder, since the folder RESTRICTs while it's referenced.
 func deletePublishedPodMetadata(

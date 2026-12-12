@@ -19,7 +19,6 @@ import (
 	"github.com/MaxwellCaron/kamino/internal/podnetwork"
 	"github.com/MaxwellCaron/kamino/internal/podprogress"
 	"github.com/MaxwellCaron/kamino/internal/proxmox"
-	"github.com/MaxwellCaron/kamino/internal/proxmox/vmstatus"
 	"github.com/MaxwellCaron/kamino/internal/proxmoxsync"
 	"github.com/MaxwellCaron/kamino/internal/vmactions"
 	"github.com/MaxwellCaron/kamino/internal/vmidalloc"
@@ -39,7 +38,6 @@ type PodsHandler struct {
 	Service                         *inventory.Service
 	Authz                           *authorization.Service
 	DB                              *pgxpool.Pool
-	Notifier                        *vmstatus.Notifier
 	Actions                         *vmactions.Executor
 	RouterTemplateItemID            uuid.UUID
 	PersonalPods                    *personalpods.Service
@@ -76,21 +74,17 @@ type publishedPodPrincipalResponse struct {
 	Description string    `json:"description"`
 }
 
-type publishedPodPermissionResponse struct {
-	AllowMask int64 `json:"allowMask"`
-	DenyMask  int64 `json:"denyMask"`
-}
-
 type publishedPodVMResponse struct {
-	ID          uuid.UUID                      `json:"id"`
-	Name        string                         `json:"name"`
-	CPUCount    int32                          `json:"cpuCount"`
-	MemoryGB    int32                          `json:"memoryGb"`
-	StorageGB   int32                          `json:"storageGb"`
-	IsRouter    bool                           `json:"is_router,omitempty"`
-	SegmentKey  *string                        `json:"segment_key,omitempty"`
-	HostOctet   *int32                         `json:"host_octet,omitempty"`
-	Permissions publishedPodPermissionResponse `json:"permissions"`
+	ID         uuid.UUID `json:"id"`
+	Name       string    `json:"name"`
+	CPUCount   int32     `json:"cpuCount"`
+	MemoryGB   int32     `json:"memoryGb"`
+	StorageGB  int32     `json:"storageGb"`
+	IsRouter   bool      `json:"is_router,omitempty"`
+	SegmentKey *string   `json:"segment_key,omitempty"`
+	HostOctet  *int32    `json:"host_octet,omitempty"`
+
+	RoleID string `json:"role_id"`
 }
 
 type publishedPodQuestionResponse struct {

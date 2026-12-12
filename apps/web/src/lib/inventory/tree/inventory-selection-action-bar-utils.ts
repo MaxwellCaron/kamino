@@ -1,4 +1,4 @@
-import type { ApiTreeNode, SelectedVmItem } from "../inventory-types"
+import type { SelectedVmItem } from "../inventory-types"
 
 function pluralize(count: number, singular: string, plural = `${singular}s`) {
   return `${count} ${count === 1 ? singular : plural}`
@@ -17,14 +17,4 @@ export function getVmSelectionLabel(items: Array<SelectedVmItem>) {
   }
 
   return `${pluralize(vmCount, "VM")} and ${pluralize(templateCount, "template")}`
-}
-
-export function collectDescendantIds(
-  node: ApiTreeNode,
-  descendants: Set<string>
-) {
-  for (const child of node.children ?? []) {
-    descendants.add(child.id)
-    collectDescendantIds(child, descendants)
-  }
 }

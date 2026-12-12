@@ -57,15 +57,16 @@ func NewVNCHandler(px *proxmox.Client, frontendURL string) *VNCHandler {
 }
 
 type vncSession struct {
-	guestType   proxmox.GuestType
-	node        string
-	vmid        int
-	port        string
-	ticket      string
-	password    string
-	expires     time.Time
-	principalID uuid.UUID
-	itemID      uuid.UUID
+	guestType     proxmox.GuestType
+	node          string
+	vmid          int
+	port          string
+	ticket        string
+	password      string
+	expires       time.Time
+	principalID   uuid.UUID
+	authSessionID uuid.UUID
+	itemID        uuid.UUID
 }
 
 type sessionStore struct {
@@ -196,6 +197,11 @@ func (h *VNCHandler) PostProxy(c *gin.Context) {
 		return
 	}
 
+	authSessionID, ok := httpx.CurrentSessionID(c)
+	if !ok {
+		httpx.WriteUnauthorized(c)
+		return
+	}
 	itemID, ok := httpx.ParseItemIDParam(c)
 	if !ok {
 		return
@@ -212,14 +218,15 @@ func (h *VNCHandler) PostProxy(c *gin.Context) {
 	}
 
 	sessionID := h.sessions.store(&vncSession{
-		guestType:   target.GuestType,
-		node:        target.Node,
-		vmid:        target.VMID,
-		port:        vncResp.Port,
-		ticket:      vncResp.Ticket,
-		password:    vncResp.Password,
-		principalID: principalID,
-		itemID:      target.ItemID,
+		guestType:     target.GuestType,
+		node:          target.Node,
+		vmid:          target.VMID,
+		port:          vncResp.Port.String(),
+		ticket:        vncResp.Ticket,
+		password:      vncResp.Password,
+		principalID:   principalID,
+		authSessionID: authSessionID,
+		itemID:        target.ItemID,
 	})
 
 	c.JSON(http.StatusOK, gin.H{
@@ -260,7 +267,7 @@ func (h *VNCHandler) WebSocket(c *gin.Context) {
 		return
 	}
 
-	if sess.principalID != principalID {
+	if sess.principalID != principalID || sess.authSessionID != sessionID {
 		denyVNCConnection(clientConn)
 		return
 	}
@@ -298,7 +305,10 @@ func (h *VNCHandler) WebSocket(c *gin.Context) {
 	}
 
 	pxHeaders := http.Header{}
-	pxHeaders.Set("Authorization", h.PX.AuthHeader())
+	if err := h.PX.SetAuthHeaders(c.Request.Context(), http.MethodGet, pxHeaders); err != nil {
+		denyVNCConnection(clientConn)
+		return
+	}
 
 	pxConn, _, err := dialer.DialContext(c.Request.Context(), wsURL, pxHeaders)
 	if err != nil {

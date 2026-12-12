@@ -1,26 +1,20 @@
 import {
   Card,
-  CardAction,
   CardDescription,
   CardHeader,
   CardTitle,
 } from "@workspace/ui/components/card"
 import type { AuthUser } from "@/lib/auth/auth-types"
-import { Button } from "@workspace/ui/components/button"
 import { FacehashIcon } from "@workspace/ui/components/facehash"
 import { GrainientBackground } from "@/components/app-shell/grainient-background"
-import { HugeiconsIcon } from "@hugeicons/react"
-import { Settings01Icon } from "@hugeicons/core-free-icons"
 import { cn } from "@workspace/ui/lib/utils"
 
 export function DashboardProfileCard({
   className,
-  onSettingsClick,
   roleLabel,
   user,
 }: {
   className?: string
-  onSettingsClick?: () => void
   roleLabel: string
   user: AuthUser
 }) {
@@ -40,14 +34,6 @@ export function DashboardProfileCard({
             <CardDescription>{roleLabel}</CardDescription>
           </div>
         </div>
-        <CardAction className="flex shrink-0 flex-wrap justify-end gap-2 self-end pb-2">
-          {onSettingsClick ? (
-            <Button type="button" onClick={onSettingsClick}>
-              <HugeiconsIcon icon={Settings01Icon} data-icon="inline-start" />
-              Settings
-            </Button>
-          ) : null}
-        </CardAction>
       </CardHeader>
     </Card>
   )

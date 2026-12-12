@@ -12,7 +12,6 @@ import (
 	"github.com/MaxwellCaron/kamino/database"
 	"github.com/MaxwellCaron/kamino/internal/authorization"
 	"github.com/MaxwellCaron/kamino/internal/handlertest"
-	requestqueue "github.com/MaxwellCaron/kamino/internal/requests"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -26,61 +25,6 @@ type fakeEventsAuthz struct {
 }
 
 var _ eventsAuthz = (*fakeEventsAuthz)(nil)
-
-type fakeEventsRequestService struct {
-	mu        sync.Mutex
-	ensureErr error
-}
-
-var _ eventsRequestService = (*fakeEventsRequestService)(nil)
-
-func TestAuthorizeRequestEvent_OwnEventSendsWithoutReviewerAccess(t *testing.T) {
-	principalID := uuid.New()
-	requestID := uuid.New()
-	h := &EventsHandler{Requests: &fakeEventsRequestService{ensureErr: requestqueue.ErrRequestForbidden}}
-
-	event := requestqueue.Event{RequestID: &requestID, RequesterPrincipalID: &principalID}
-	send, err := h.authorizeRequestEvent(context.Background(), principalID, event)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !send {
-		t.Fatal("expected own request event to be sent without reviewer access")
-	}
-}
-
-func TestAuthorizeRequestEvent_OtherUsersEventSkippedAfterReviewerPermissionRemoved(t *testing.T) {
-	principalID := uuid.New()
-	otherID := uuid.New()
-	requestID := uuid.New()
-	h := &EventsHandler{Requests: &fakeEventsRequestService{ensureErr: requestqueue.ErrRequestForbidden}}
-
-	event := requestqueue.Event{RequestID: &requestID, RequesterPrincipalID: &otherID}
-	send, err := h.authorizeRequestEvent(context.Background(), principalID, event)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if send {
-		t.Fatal("expected another user's request event to be skipped once reviewer access is forbidden")
-	}
-}
-
-func TestAuthorizeRequestEvent_UnexpectedErrorClosesStream(t *testing.T) {
-	principalID := uuid.New()
-	otherID := uuid.New()
-	requestID := uuid.New()
-	backendErr := errors.New("queue service unavailable")
-	h := &EventsHandler{Requests: &fakeEventsRequestService{ensureErr: backendErr}}
-
-	event := requestqueue.Event{RequestID: &requestID, RequesterPrincipalID: &otherID}
-	send, err := h.authorizeRequestEvent(context.Background(), principalID, event)
-	if send {
-		t.Fatal("expected the event not to be sent on an unexpected authorization error")
-	}
-	if !errors.Is(err, backendErr) {
-		t.Fatalf("expected the backend error to propagate, got %v", err)
-	}
-}
 
 func TestAuthorizePublishProgressEvent_SkippedAfterManagerRemoved(t *testing.T) {
 	principalID := uuid.New()
@@ -169,7 +113,7 @@ func TestStreamLoop_HeartbeatClosesStreamAfterSessionInvalidated(t *testing.T) {
 
 	loopDone := make(chan struct{})
 	go func() {
-		h.streamLoop(c, principalID, sessionID, flusher, nil, nil, nil, nil, tick)
+		h.streamLoop(c, principalID, sessionID, flusher, nil, nil, nil, tick)
 		close(loopDone)
 	}()
 
@@ -216,17 +160,6 @@ func (f *fakeEventsAuthz) setIsManager(v bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.isManager = v
-}
-
-func (f *fakeEventsRequestService) EnsureQueueAccess(_ context.Context, _ uuid.UUID) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.ensureErr
-}
-
-func (f *fakeEventsRequestService) Subscribe() (<-chan requestqueue.Event, func()) {
-	ch := make(chan requestqueue.Event)
-	return ch, func() {}
 }
 
 func (db *eventPrincipalDB) Begin(context.Context) (pgx.Tx, error) {

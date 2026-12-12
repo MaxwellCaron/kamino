@@ -317,17 +317,14 @@ WHERE pp.slug = $1
           SELECT 1
           FROM published_pod_audience audience
           WHERE audience.pod_id = pp.id
-            AND audience.principal_id IN (
-                SELECT ep.principal_id::UUID
-                FROM get_user_effective_principals($2) AS ep(principal_id)
-            )
+            AND audience.principal_id = ANY($2::uuid[])
       )
   )
 `
 
 type GetVisiblePublishedPodBySlugParams struct {
-	Slug        string    `json:"slug"`
-	PrincipalID uuid.UUID `json:"principal_id"`
+	Slug       string      `json:"slug"`
+	SubjectIds []uuid.UUID `json:"subject_ids"`
 }
 
 type GetVisiblePublishedPodBySlugRow struct {
@@ -348,7 +345,7 @@ type GetVisiblePublishedPodBySlugRow struct {
 }
 
 func (q *Queries) GetVisiblePublishedPodBySlug(ctx context.Context, arg GetVisiblePublishedPodBySlugParams) (GetVisiblePublishedPodBySlugRow, error) {
-	row := q.db.QueryRow(ctx, getVisiblePublishedPodBySlug, arg.Slug, arg.PrincipalID)
+	row := q.db.QueryRow(ctx, getVisiblePublishedPodBySlug, arg.Slug, arg.SubjectIds)
 	var i GetVisiblePublishedPodBySlugRow
 	err := row.Scan(
 		&i.ID,
@@ -472,13 +469,12 @@ INSERT INTO published_pod_vms (
     cpu_count,
     memory_mb,
     disk_gb,
-    allow_mask,
-    deny_mask,
+    role_id,
     is_router,
     segment_key,
     host_octet,
     sort_order
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 `
 
 type InsertPublishedPodVMParams struct {
@@ -489,8 +485,7 @@ type InsertPublishedPodVMParams struct {
 	CpuCount              int32     `json:"cpu_count"`
 	MemoryMb              int32     `json:"memory_mb"`
 	DiskGb                float64   `json:"disk_gb"`
-	AllowMask             int64     `json:"allow_mask"`
-	DenyMask              int64     `json:"deny_mask"`
+	RoleID                string    `json:"role_id"`
 	IsRouter              bool      `json:"is_router"`
 	SegmentKey            *string   `json:"segment_key"`
 	HostOctet             *int32    `json:"host_octet"`
@@ -506,8 +501,7 @@ func (q *Queries) InsertPublishedPodVM(ctx context.Context, arg InsertPublishedP
 		arg.CpuCount,
 		arg.MemoryMb,
 		arg.DiskGb,
-		arg.AllowMask,
-		arg.DenyMask,
+		arg.RoleID,
 		arg.IsRouter,
 		arg.SegmentKey,
 		arg.HostOctet,
@@ -737,8 +731,7 @@ SELECT
     cpu_count,
     memory_mb,
     disk_gb,
-    allow_mask,
-    deny_mask,
+    role_id,
     is_router,
     segment_key,
     host_octet,
@@ -756,8 +749,7 @@ type ListPublishedPodVMsByPodIDsRow struct {
 	CpuCount              int32     `json:"cpu_count"`
 	MemoryMb              int32     `json:"memory_mb"`
 	DiskGb                float64   `json:"disk_gb"`
-	AllowMask             int64     `json:"allow_mask"`
-	DenyMask              int64     `json:"deny_mask"`
+	RoleID                string    `json:"role_id"`
 	IsRouter              bool      `json:"is_router"`
 	SegmentKey            *string   `json:"segment_key"`
 	HostOctet             *int32    `json:"host_octet"`
@@ -781,8 +773,7 @@ func (q *Queries) ListPublishedPodVMsByPodIDs(ctx context.Context, podIds []uuid
 			&i.CpuCount,
 			&i.MemoryMb,
 			&i.DiskGb,
-			&i.AllowMask,
-			&i.DenyMask,
+			&i.RoleID,
 			&i.IsRouter,
 			&i.SegmentKey,
 			&i.HostOctet,
@@ -902,10 +893,7 @@ WHERE pp.status = 'listed'
           SELECT 1
           FROM published_pod_audience audience
           WHERE audience.pod_id = pp.id
-            AND audience.principal_id IN (
-                SELECT ep.principal_id::UUID
-                FROM get_user_effective_principals($1) AS ep(principal_id)
-            )
+            AND audience.principal_id = ANY($1::uuid[])
       )
   )
 ORDER BY pp.created_at DESC, lower(pp.title) ASC, pp.title ASC
@@ -928,8 +916,8 @@ type ListVisiblePublishedPodsForPrincipalRow struct {
 	UpdatedAt            pgtype.Timestamptz `json:"updated_at"`
 }
 
-func (q *Queries) ListVisiblePublishedPodsForPrincipal(ctx context.Context, principalID uuid.UUID) ([]ListVisiblePublishedPodsForPrincipalRow, error) {
-	rows, err := q.db.Query(ctx, listVisiblePublishedPodsForPrincipal, principalID)
+func (q *Queries) ListVisiblePublishedPodsForPrincipal(ctx context.Context, subjectIds []uuid.UUID) ([]ListVisiblePublishedPodsForPrincipalRow, error) {
+	rows, err := q.db.Query(ctx, listVisiblePublishedPodsForPrincipal, subjectIds)
 	if err != nil {
 		return nil, err
 	}
@@ -1152,12 +1140,11 @@ SET
     cpu_count = $5,
     memory_mb = $6,
     disk_gb = $7,
-    allow_mask = $8,
-    deny_mask = $9,
-    is_router = $10,
-    segment_key = $11,
-    host_octet = $12,
-    sort_order = $13
+    role_id = $8,
+    is_router = $9,
+    segment_key = $10,
+    host_octet = $11,
+    sort_order = $12
 WHERE id = $1
   AND pod_id = $2
 `
@@ -1170,8 +1157,7 @@ type UpdatePublishedPodVMParams struct {
 	CpuCount              int32     `json:"cpu_count"`
 	MemoryMb              int32     `json:"memory_mb"`
 	DiskGb                float64   `json:"disk_gb"`
-	AllowMask             int64     `json:"allow_mask"`
-	DenyMask              int64     `json:"deny_mask"`
+	RoleID                string    `json:"role_id"`
 	IsRouter              bool      `json:"is_router"`
 	SegmentKey            *string   `json:"segment_key"`
 	HostOctet             *int32    `json:"host_octet"`
@@ -1187,8 +1173,7 @@ func (q *Queries) UpdatePublishedPodVM(ctx context.Context, arg UpdatePublishedP
 		arg.CpuCount,
 		arg.MemoryMb,
 		arg.DiskGb,
-		arg.AllowMask,
-		arg.DenyMask,
+		arg.RoleID,
 		arg.IsRouter,
 		arg.SegmentKey,
 		arg.HostOctet,

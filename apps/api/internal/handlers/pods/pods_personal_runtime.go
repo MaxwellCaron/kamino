@@ -106,12 +106,14 @@ func (r *PersonalPodRuntime) BeginProvision(ctx context.Context, owner uuid.UUID
 	}
 	return next, func() { r.h.reviewUnfinishedPodOperation(next) }, nil
 }
-func (r *PersonalPodRuntime) SetProvisionFolder(ctx context.Context, folder uuid.UUID) error {
-	if err := database.New(r.h.DB).SetPodOperationFolder(ctx, database.SetPodOperationFolderParams{ID: podOperationID(ctx), FolderID: &folder}); err != nil {
-		return personalPodsErrorFromRequestError(checkpointError(err))
+func (r *PersonalPodRuntime) CreateProvisionPool(ctx context.Context, parentID uuid.UUID, name string) (uuid.UUID, error) {
+	id, err := r.h.createOperationPool(ctx, parentID, name)
+	if err != nil {
+		return uuid.Nil, personalPodsErrorFromRequestError(err)
 	}
-	return nil
+	return id, nil
 }
+
 func (r *PersonalPodRuntime) ProvisionRouter(ctx context.Context, req personalpods.ProvisionRouterRequest) error {
 	h := r.h
 	personalTarget := cloneTargetFromPersonalPods(req.CloneTarget)

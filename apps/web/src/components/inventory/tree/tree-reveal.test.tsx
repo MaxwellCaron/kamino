@@ -46,7 +46,7 @@ vi.mock("@tanstack/react-virtual", () => ({
   }),
 }))
 
-const permissions = { allowed_mask: 0, denied_mask: 0, request_mask: 0 }
+const permissions = [] as const
 const items = new Map<string, ApiTreeNode>([
   ["root", { id: "root", name: "Root", kind: "folder", permissions }],
   ["folder", { id: "folder", name: "Folder", kind: "folder", permissions }],

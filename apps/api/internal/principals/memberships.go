@@ -6,12 +6,8 @@ import (
 
 	"github.com/MaxwellCaron/kamino/database"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Mark the principal even when the target membership is already absent. A
-// full scan that read an earlier provider snapshot must then restart.
 func markMembershipChange(ctx context.Context, q *database.Queries, id uuid.UUID) error {
 	changed, err := q.MarkPrincipalMembershipChange(ctx, id)
 	if err == nil && changed == 0 {
@@ -20,21 +16,7 @@ func markMembershipChange(ctx context.Context, q *database.Queries, id uuid.UUID
 	return err
 }
 
-func StoreMembership(ctx context.Context, pool *pgxpool.Pool, groupID, memberID uuid.UUID, add bool) error {
-	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-		q := database.New(tx)
-		if err := markMembershipChange(ctx, q, memberID); err != nil {
-			return err
-		}
-		if add {
-			return q.InsertGroupMembership(ctx, database.InsertGroupMembershipParams{GroupID: groupID, MemberID: memberID})
-		}
-		return q.DeleteGroupMembership(ctx, database.DeleteGroupMembershipParams{GroupID: groupID, MemberID: memberID})
-	})
-}
-
-// ReplaceStoredUserGroups reconciles Kamino's membership rows after the
-// provider has accepted an exact user-group assignment.
+// ReplaceStoredUserGroups updates membership references observed at sign-in or refresh.
 func ReplaceStoredUserGroups(
 	ctx context.Context,
 	q *database.Queries,

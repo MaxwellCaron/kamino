@@ -6,10 +6,6 @@ import {
   nodesQueryOptions,
   storagesQueryOptions,
 } from "@/lib/vms/proxmox-options-api"
-import {
-  requestSummariesQueryOptions,
-  requestSummaryCountQueryOptions,
-} from "@/lib/requests/requests-api"
 import type { QueryClient } from "@tanstack/react-query"
 import { inventoryTreeQueryOptions } from "@/lib/inventory/inventory-api"
 
@@ -28,9 +24,6 @@ export async function preloadAdminDashboard(queryClient: QueryClient) {
     queryClient.ensureQueryData(usersQueryOptions),
     queryClient.ensureQueryData(groupsQueryOptions),
     queryClient.ensureQueryData(inventoryTreeQueryOptions),
-    queryClient.ensureQueryData(requestSummariesQueryOptions("pending")),
-    queryClient.ensureQueryData(requestSummaryCountQueryOptions("pending")),
-    queryClient.ensureQueryData(requestSummaryCountQueryOptions("completed")),
     preloadClusterCapacity(queryClient),
   ])
 }

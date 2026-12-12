@@ -205,12 +205,11 @@ func (h *VMHandler) GetOverview(c *gin.Context) {
 		return
 	}
 
-	if h.Notifier != nil {
-		if resources, ok := h.Notifier.Resources(target.VMID); ok {
-			response.Resources = &resources
-		}
+	response.Resources, err = h.guestResources(c.Request.Context(), target)
+	if err != nil {
+		httpx.WriteLoggedError(c, http.StatusBadGateway, "failed to load guest metrics", "read guest overview metrics", err)
+		return
 	}
-
 	c.JSON(http.StatusOK, response)
 }
 
@@ -332,10 +331,7 @@ func (h *VMHandler) UpdateHardware(c *gin.Context) {
 			return false
 		}
 
-		if err := h.Importer.RefreshVM(c.Request.Context(), target.ItemID); err != nil {
-			httpx.WriteLoggedError(c, http.StatusInternalServerError, "vm hardware updated in Proxmox but failed to refresh inventory metadata", "update vm hardware summary", err)
-			return false
-		}
+		h.Service.NotifyInventoryChanged(c.Request.Context(), target.ItemID)
 
 		h.Audit.RecordSuccess(c.Request.Context(), audit.EventParams{
 			ActorPrincipalID: &principalID,

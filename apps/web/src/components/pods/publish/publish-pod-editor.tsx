@@ -18,7 +18,7 @@ import { PublishPodFormView } from "@/components/pods/publish/publish-pod-form-v
 import type { PublishPodStep } from "@/lib/pods/publish/publish-pod-steps"
 import { PublishPodSubmitState } from "@/components/pods/publish/publish-pod-publishing-state"
 import type { PublishPodSubmitStatus } from "@/lib/pods/publish/publish-pod-submit-types"
-import { buildPrincipalOptions } from "@/lib/inventory/acl-transformers"
+import { buildPrincipalOptions } from "@/lib/principals/principal-options"
 import { createInitialPublishPodValues } from "@/lib/pods/publish/publish-pod-form"
 import { defaultPublishPodStep } from "@/lib/pods/publish/publish-pod-steps"
 import { usePublishPodForm } from "@/hooks/pods/use-publish-pod-form"

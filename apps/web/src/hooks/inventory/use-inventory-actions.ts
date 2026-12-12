@@ -1,7 +1,6 @@
 import {
   createFolder,
   deleteFolder,
-  inventoryAclQueryOptions,
   inventoryTreeQueryOptions,
   moveInventoryItems,
   renameFolder,
@@ -113,15 +112,6 @@ export function useUpdateInventoryAcl() {
 
   return useMutation({
     mutationFn: updateInventoryAcl,
-    onSuccess: async (_data, variables) => {
-      await Promise.all([
-        queryClient.invalidateQueries({
-          queryKey: inventoryTreeQueryOptions.queryKey,
-        }),
-        queryClient.invalidateQueries({
-          queryKey: inventoryAclQueryOptions(variables.itemId).queryKey,
-        }),
-      ])
-    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["inventory"] }),
   })
 }

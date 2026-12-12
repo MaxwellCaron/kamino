@@ -19,10 +19,8 @@ import { Route as DashboardDocsRouteImport } from './routes/_dashboard/docs'
 import { Route as DashboardAdminIndexRouteImport } from './routes/_dashboard/admin/index'
 import { Route as DashboardAdminAuditRouteImport } from './routes/_dashboard/admin/audit'
 import { Route as DashboardAdminDocsRouteImport } from './routes/_dashboard/admin/docs'
-import { Route as DashboardAdminProxmoxSyncRouteImport } from './routes/_dashboard/admin/proxmox-sync'
 import { Route as DashboardAdminSdnRouteImport } from './routes/_dashboard/admin/sdn'
 import { Route as DashboardManagerDocsRouteImport } from './routes/_dashboard/manager/docs'
-import { Route as DashboardManagerRequestsRouteImport } from './routes/_dashboard/manager/requests'
 import { Route as PodsPodsIndexRouteImport } from './routes/_pods/pods/index'
 import { Route as PodsPodsPodSlugRouteImport } from './routes/_pods/pods/$podSlug'
 import { Route as PodsPodsCreateRouteImport } from './routes/_pods/pods/create'
@@ -80,12 +78,6 @@ const DashboardAdminDocsRoute = DashboardAdminDocsRouteImport.update({
   path: '/docs',
   getParentRoute: () => DashboardAdminRoute,
 } as any)
-const DashboardAdminProxmoxSyncRoute =
-  DashboardAdminProxmoxSyncRouteImport.update({
-    id: '/proxmox-sync',
-    path: '/proxmox-sync',
-    getParentRoute: () => DashboardAdminRoute,
-  } as any)
 const DashboardAdminSdnRoute = DashboardAdminSdnRouteImport.update({
   id: '/sdn',
   path: '/sdn',
@@ -96,12 +88,6 @@ const DashboardManagerDocsRoute = DashboardManagerDocsRouteImport.update({
   path: '/manager/docs',
   getParentRoute: () => DashboardRoute,
 } as any)
-const DashboardManagerRequestsRoute =
-  DashboardManagerRequestsRouteImport.update({
-    id: '/manager/requests',
-    path: '/manager/requests',
-    getParentRoute: () => DashboardRoute,
-  } as any)
 const PodsPodsIndexRoute = PodsPodsIndexRouteImport.update({
   id: '/pods/',
   path: '/pods/',
@@ -154,10 +140,8 @@ export interface FileRoutesByFullPath {
   '/docs': typeof DashboardDocsRoute
   '/admin/audit': typeof DashboardAdminAuditRoute
   '/admin/docs': typeof DashboardAdminDocsRoute
-  '/admin/proxmox-sync': typeof DashboardAdminProxmoxSyncRoute
   '/admin/sdn': typeof DashboardAdminSdnRoute
   '/manager/docs': typeof DashboardManagerDocsRoute
-  '/manager/requests': typeof DashboardManagerRequestsRoute
   '/pods/$podSlug': typeof PodsPodsPodSlugRoute
   '/pods/create': typeof PodsPodsCreateRoute
   '/pods/publish': typeof PodsPodsPublishRoute
@@ -175,10 +159,8 @@ export interface FileRoutesByTo {
   '/docs': typeof DashboardDocsRoute
   '/admin/audit': typeof DashboardAdminAuditRoute
   '/admin/docs': typeof DashboardAdminDocsRoute
-  '/admin/proxmox-sync': typeof DashboardAdminProxmoxSyncRoute
   '/admin/sdn': typeof DashboardAdminSdnRoute
   '/manager/docs': typeof DashboardManagerDocsRoute
-  '/manager/requests': typeof DashboardManagerRequestsRoute
   '/pods/$podSlug': typeof PodsPodsPodSlugRoute
   '/pods/create': typeof PodsPodsCreateRoute
   '/pods/publish': typeof PodsPodsPublishRoute
@@ -200,10 +182,8 @@ export interface FileRoutesById {
   '/_dashboard/': typeof DashboardIndexRoute
   '/_dashboard/admin/audit': typeof DashboardAdminAuditRoute
   '/_dashboard/admin/docs': typeof DashboardAdminDocsRoute
-  '/_dashboard/admin/proxmox-sync': typeof DashboardAdminProxmoxSyncRoute
   '/_dashboard/admin/sdn': typeof DashboardAdminSdnRoute
   '/_dashboard/manager/docs': typeof DashboardManagerDocsRoute
-  '/_dashboard/manager/requests': typeof DashboardManagerRequestsRoute
   '/_pods/pods/$podSlug': typeof PodsPodsPodSlugRoute
   '/_pods/pods/create': typeof PodsPodsCreateRoute
   '/_pods/pods/publish': typeof PodsPodsPublishRoute
@@ -224,10 +204,8 @@ export interface FileRouteTypes {
     | '/docs'
     | '/admin/audit'
     | '/admin/docs'
-    | '/admin/proxmox-sync'
     | '/admin/sdn'
     | '/manager/docs'
-    | '/manager/requests'
     | '/pods/$podSlug'
     | '/pods/create'
     | '/pods/publish'
@@ -245,10 +223,8 @@ export interface FileRouteTypes {
     | '/docs'
     | '/admin/audit'
     | '/admin/docs'
-    | '/admin/proxmox-sync'
     | '/admin/sdn'
     | '/manager/docs'
-    | '/manager/requests'
     | '/pods/$podSlug'
     | '/pods/create'
     | '/pods/publish'
@@ -269,10 +245,8 @@ export interface FileRouteTypes {
     | '/_dashboard/'
     | '/_dashboard/admin/audit'
     | '/_dashboard/admin/docs'
-    | '/_dashboard/admin/proxmox-sync'
     | '/_dashboard/admin/sdn'
     | '/_dashboard/manager/docs'
-    | '/_dashboard/manager/requests'
     | '/_pods/pods/$podSlug'
     | '/_pods/pods/create'
     | '/_pods/pods/publish'
@@ -362,13 +336,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DashboardAdminDocsRouteImport
       parentRoute: typeof DashboardAdminRoute
     }
-    '/_dashboard/admin/proxmox-sync': {
-      id: '/_dashboard/admin/proxmox-sync'
-      path: '/proxmox-sync'
-      fullPath: '/admin/proxmox-sync'
-      preLoaderRoute: typeof DashboardAdminProxmoxSyncRouteImport
-      parentRoute: typeof DashboardAdminRoute
-    }
     '/_dashboard/admin/sdn': {
       id: '/_dashboard/admin/sdn'
       path: '/sdn'
@@ -381,13 +348,6 @@ declare module '@tanstack/react-router' {
       path: '/manager/docs'
       fullPath: '/manager/docs'
       preLoaderRoute: typeof DashboardManagerDocsRouteImport
-      parentRoute: typeof DashboardRoute
-    }
-    '/_dashboard/manager/requests': {
-      id: '/_dashboard/manager/requests'
-      path: '/manager/requests'
-      fullPath: '/manager/requests'
-      preLoaderRoute: typeof DashboardManagerRequestsRouteImport
       parentRoute: typeof DashboardRoute
     }
     '/_pods/pods/': {
@@ -452,7 +412,6 @@ declare module '@tanstack/react-router' {
 interface DashboardAdminRouteChildren {
   DashboardAdminAuditRoute: typeof DashboardAdminAuditRoute
   DashboardAdminDocsRoute: typeof DashboardAdminDocsRoute
-  DashboardAdminProxmoxSyncRoute: typeof DashboardAdminProxmoxSyncRoute
   DashboardAdminSdnRoute: typeof DashboardAdminSdnRoute
   DashboardAdminIndexRoute: typeof DashboardAdminIndexRoute
   DashboardAdminPrincipalsGroupsRoute: typeof DashboardAdminPrincipalsGroupsRoute
@@ -462,7 +421,6 @@ interface DashboardAdminRouteChildren {
 const DashboardAdminRouteChildren: DashboardAdminRouteChildren = {
   DashboardAdminAuditRoute: DashboardAdminAuditRoute,
   DashboardAdminDocsRoute: DashboardAdminDocsRoute,
-  DashboardAdminProxmoxSyncRoute: DashboardAdminProxmoxSyncRoute,
   DashboardAdminSdnRoute: DashboardAdminSdnRoute,
   DashboardAdminIndexRoute: DashboardAdminIndexRoute,
   DashboardAdminPrincipalsGroupsRoute: DashboardAdminPrincipalsGroupsRoute,
@@ -479,7 +437,6 @@ interface DashboardRouteChildren {
   DashboardDocsRoute: typeof DashboardDocsRoute
   DashboardIndexRoute: typeof DashboardIndexRoute
   DashboardManagerDocsRoute: typeof DashboardManagerDocsRoute
-  DashboardManagerRequestsRoute: typeof DashboardManagerRequestsRoute
   DashboardInventoryItemsItemIdRoute: typeof DashboardInventoryItemsItemIdRoute
 }
 
@@ -489,7 +446,6 @@ const DashboardRouteChildren: DashboardRouteChildren = {
   DashboardDocsRoute: DashboardDocsRoute,
   DashboardIndexRoute: DashboardIndexRoute,
   DashboardManagerDocsRoute: DashboardManagerDocsRoute,
-  DashboardManagerRequestsRoute: DashboardManagerRequestsRoute,
   DashboardInventoryItemsItemIdRoute: DashboardInventoryItemsItemIdRoute,
 }
 

@@ -17,7 +17,6 @@ export type PersonalPodStatus = {
       lan_vlan_tag?: number
     }
   } | null
-  pending_request_id: string | null
 }
 
 async function fetchPersonalPodStatus(): Promise<PersonalPodStatus> {
@@ -38,15 +37,5 @@ export async function createPersonalPod(): Promise<{ folder_id: string }> {
     "/api/v1/pods/personal",
     "create personal pod",
     { method: "POST" }
-  )
-}
-
-export async function requestPersonalPod(): Promise<unknown> {
-  return apiJson<unknown>(
-    "/api/v1/requests/personal-pod",
-    "request personal pod",
-    {
-      method: "POST",
-    }
   )
 }

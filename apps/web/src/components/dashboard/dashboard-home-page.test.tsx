@@ -6,22 +6,14 @@ import { screen } from "@testing-library/react"
 
 const {
   mockInventoryTreeQueryFn,
-  mockPrincipalProviderQueryFn,
   mockPersonalPodQueryFn,
-  mockPendingSummariesQueryFn,
-  mockPendingCountQueryFn,
-  mockHistorySummariesQueryFn,
   mockPodCatalogQueryFn,
   mockQuestionActivityQueryFn,
   mockCloneSummariesQueryFn,
   mockVmStatusQueryFn,
 } = vi.hoisted(() => ({
   mockInventoryTreeQueryFn: vi.fn(),
-  mockPrincipalProviderQueryFn: vi.fn(),
   mockPersonalPodQueryFn: vi.fn(),
-  mockPendingSummariesQueryFn: vi.fn(),
-  mockPendingCountQueryFn: vi.fn(),
-  mockHistorySummariesQueryFn: vi.fn(),
   mockPodCatalogQueryFn: vi.fn(),
   mockQuestionActivityQueryFn: vi.fn(),
   mockCloneSummariesQueryFn: vi.fn(),
@@ -35,37 +27,11 @@ vi.mock("@/lib/inventory/inventory-api", () => ({
   },
 }))
 
-vi.mock("@/lib/principals/principals-api", () => ({
-  principalProviderQueryOptions: {
-    queryKey: ["principals", "provider"],
-    queryFn: mockPrincipalProviderQueryFn,
-  },
-}))
-
 vi.mock("@/lib/pods/personal-pod-api", () => ({
   personalPodQueryOptions: {
     queryKey: ["pods", "personal"],
     queryFn: mockPersonalPodQueryFn,
   },
-}))
-
-vi.mock("@/lib/requests/requests-api", () => ({
-  requesterRequestSummariesQueryOptions: (scope: string) => ({
-    queryKey: ["requests", "requester", scope],
-    queryFn:
-      scope === "pending"
-        ? mockPendingSummariesQueryFn
-        : mockHistorySummariesQueryFn,
-  }),
-  requesterRequestSummaryCountQueryOptions: () => ({
-    queryKey: ["requests", "requester", "pending", "count"],
-    queryFn: mockPendingCountQueryFn,
-  }),
-  requestDetailQueryOptions: (requestId: string) => ({
-    queryKey: ["requests", requestId],
-    queryFn: vi.fn(),
-    enabled: !!requestId,
-  }),
 }))
 
 vi.mock("@/lib/pods/publish-pod-api", () => ({
@@ -124,10 +90,6 @@ vi.mock("@/components/dashboard/dashboard-favorites-card", () => ({
   DashboardFavoritesCard: () => null,
 }))
 
-vi.mock("@/components/dashboard/dashboard-requests-card", () => ({
-  DashboardActivityTableCard: () => null,
-}))
-
 vi.mock("@/components/dashboard/personal-pod-card", () => ({
   PersonalPodCard: () => null,
 }))
@@ -141,13 +103,7 @@ const testUser: AuthUser = {
 
 function resolveDashboardDefaults() {
   mockInventoryTreeQueryFn.mockResolvedValue([])
-  mockPrincipalProviderQueryFn.mockResolvedValue({
-    can_change_own_password: true,
-  })
   mockPersonalPodQueryFn.mockResolvedValue({ configured: false })
-  mockPendingSummariesQueryFn.mockResolvedValue([])
-  mockPendingCountQueryFn.mockResolvedValue(0)
-  mockHistorySummariesQueryFn.mockResolvedValue([])
   mockPodCatalogQueryFn.mockResolvedValue([])
   mockQuestionActivityQueryFn.mockResolvedValue([])
   mockCloneSummariesQueryFn.mockResolvedValue([])
@@ -157,11 +113,7 @@ function resolveDashboardDefaults() {
 describe("DashboardHomePage", () => {
   beforeEach(() => {
     mockInventoryTreeQueryFn.mockReset()
-    mockPrincipalProviderQueryFn.mockReset()
     mockPersonalPodQueryFn.mockReset()
-    mockPendingSummariesQueryFn.mockReset()
-    mockPendingCountQueryFn.mockReset()
-    mockHistorySummariesQueryFn.mockReset()
     mockPodCatalogQueryFn.mockReset()
     mockQuestionActivityQueryFn.mockReset()
     mockCloneSummariesQueryFn.mockReset()
@@ -177,31 +129,5 @@ describe("DashboardHomePage", () => {
     expect(await screen.findByText(/Inventory failed/)).toBeInTheDocument()
     expect(screen.getAllByText("—").length).toBeGreaterThan(0)
     expect(screen.queryByText("0", { selector: "h3" })).not.toBeInTheDocument()
-  })
-
-  it("shows em dash for pending count and hides false zero when count fails", async () => {
-    mockPendingCountQueryFn.mockRejectedValue(new Error("Count failed"))
-
-    renderWithQueryClient(<DashboardHomePage user={testUser} />)
-
-    expect(await screen.findByText(/Count failed/)).toBeInTheDocument()
-    const pendingCard = screen
-      .getByText("Pending Requests")
-      .closest("[data-slot=card]")
-    expect(pendingCard).toHaveTextContent("—")
-    expect(pendingCard).not.toHaveTextContent("0")
-  })
-
-  it("does not show settings when provider capabilities fail", async () => {
-    mockPrincipalProviderQueryFn.mockRejectedValue(
-      new Error("Provider unavailable")
-    )
-
-    renderWithQueryClient(<DashboardHomePage user={testUser} />)
-
-    expect(await screen.findByText(/Provider unavailable/)).toBeInTheDocument()
-    expect(
-      screen.queryByRole("button", { name: "Settings" })
-    ).not.toBeInTheDocument()
   })
 })

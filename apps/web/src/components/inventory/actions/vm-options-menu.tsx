@@ -155,7 +155,7 @@ export function VmOptionsMenu({
                   itemVmid: vmid,
                 })
               }
-              onSnapshot={(mode) => {
+              onSnapshot={() => {
                 if (vmid === undefined) return
 
                 openSnapshot({
@@ -163,7 +163,6 @@ export function VmOptionsMenu({
                   currentName: name,
                   currentVmid: vmid,
                   guestType,
-                  mode,
                 })
               }}
               onClone={() => {

@@ -11,6 +11,39 @@ import (
 	"github.com/google/uuid"
 )
 
+const getRealmSubjectIDs = `-- name: GetRealmSubjectIDs :many
+SELECT id FROM principals
+WHERE retired_at IS NULL AND provider_id = $1
+  AND principal_type = 'group' AND external_id = ANY($2::text[])
+UNION
+SELECT principal_id FROM reserved_principals WHERE reserved_key = 'all-users'
+`
+
+type GetRealmSubjectIDsParams struct {
+	ProviderID uuid.UUID `json:"provider_id"`
+	GroupNames []string  `json:"group_names"`
+}
+
+func (q *Queries) GetRealmSubjectIDs(ctx context.Context, arg GetRealmSubjectIDsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, getRealmSubjectIDs, arg.ProviderID, arg.GroupNames)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const hasAnyInventoryPermission = `-- name: HasAnyInventoryPermission :one
 SELECT EXISTS (
     SELECT 1
@@ -59,14 +92,14 @@ func (q *Queries) HasInventoryPermission(ctx context.Context, arg HasInventoryPe
 }
 
 const listEffectiveManagementPermissionKeys = `-- name: ListEffectiveManagementPermissionKeys :many
-SELECT gep.permission_key::TEXT AS permission_key
-FROM get_effective_management_permissions(
-    $1
-) AS gep(permission_key)
+SELECT DISTINCT permission_key::text AS permission_key
+FROM management_permission_grants
+WHERE group_principal_id = ANY($1::uuid[])
+ORDER BY permission_key
 `
 
-func (q *Queries) ListEffectiveManagementPermissionKeys(ctx context.Context, principalID uuid.UUID) ([]string, error) {
-	rows, err := q.db.Query(ctx, listEffectiveManagementPermissionKeys, principalID)
+func (q *Queries) ListEffectiveManagementPermissionKeys(ctx context.Context, subjectIds []uuid.UUID) ([]string, error) {
+	rows, err := q.db.Query(ctx, listEffectiveManagementPermissionKeys, subjectIds)
 	if err != nil {
 		return nil, err
 	}

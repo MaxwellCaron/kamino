@@ -6,29 +6,32 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/MaxwellCaron/kamino/database"
 	"github.com/MaxwellCaron/kamino/internal/auth"
 	"github.com/MaxwellCaron/kamino/internal/authorization"
 	"github.com/MaxwellCaron/kamino/internal/handlers/httpx"
 	"github.com/MaxwellCaron/kamino/internal/principals"
+	"github.com/MaxwellCaron/kamino/internal/principals/proxmoxprincipals"
+	"github.com/MaxwellCaron/kamino/internal/proxmox"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"strings"
 )
 
 type AuthHandler struct {
-	Auth          *auth.Service
-	Sessions      *auth.SessionManager
-	Authenticator principals.Authenticator
-	Authz         *authorization.Service
-	DB            *pgxpool.Pool
-	CookieSecure  bool
+	Auth         *auth.Service
+	Sessions     *auth.SessionManager
+	Directory    *proxmoxprincipals.Service
+	PX           *proxmox.Client
+	DefaultRealm string
+	Authz        *authorization.Service
+
+	CookieSecure bool
 }
 
 type loginRequest struct {
-	Username string `json:"username" binding:"required"`
-	Password string `json:"password" binding:"required"`
+	Challenge string `json:"challenge"`
+	Username  string `json:"username" binding:"required"`
+	Password  string `json:"password" binding:"required"`
 }
 
 type authUser struct {
@@ -50,91 +53,46 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		return
 	}
 
-	result, err := h.Authenticator.Authenticate(c.Request.Context(), req.Username, req.Password)
+	ctx := c.Request.Context()
+	ticket, err := h.PX.ExchangeTicket(ctx, req.Username, req.Password, h.DefaultRealm, req.Challenge)
 	if err != nil {
-		if errors.Is(err, principals.ErrInvalidCredentials) {
-			httpx.WriteLoggedError(c, http.StatusUnauthorized, "invalid credentials", "authenticate principal", err)
+		if errors.Is(err, proxmox.ErrInvalidCredentials) {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid credentials"})
 			return
 		}
-		httpx.WriteLoggedError(c, http.StatusBadGateway, "authentication service unavailable", "authenticate principal", err)
+		httpx.WriteLoggedError(c, http.StatusBadGateway, "authentication service unavailable", "authenticate through Proxmox", err)
 		return
 	}
-
-	q := database.New(h.DB)
-	providerID, err := q.GetPrincipalProvider(c.Request.Context())
-	if err != nil {
-		httpx.WriteLoggedError(c, http.StatusInternalServerError, "authentication service unavailable", "get provider", err)
-		return
-	}
-
-	principal, err := q.GetPrincipalByExternalID(c.Request.Context(), database.GetPrincipalByExternalIDParams{
-		ProviderID: providerID,
-		ExternalID: result.ExternalID,
-	})
-	if err != nil {
-		httpx.WriteLoggedError(c, http.StatusUnauthorized, "user not synced — contact an administrator", "lookup principal", err)
-		return
-	}
-
-	username := result.Username
-	if username == "" && principal.Name != nil {
-		username = *principal.Name
-	}
-	if username == "" {
-		username = req.Username
-	}
-
-	refreshToken, session, err := h.Sessions.CreateSession(
-		c.Request.Context(),
-		principal.ID,
-		c.GetHeader("User-Agent"),
-		c.ClientIP(),
-	)
-	if err != nil {
-		if errors.Is(err, auth.ErrInvalidSession) {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "account is unavailable"})
+	c.Header("Cache-Control", "no-store")
+	if ticket.NeedTFA {
+		if !strings.HasPrefix(ticket.Ticket, "PVE:!tfa!") {
+			c.JSON(http.StatusBadGateway, gin.H{"error": "unsupported Proxmox challenge"})
 			return
 		}
+		c.JSON(http.StatusAccepted, gin.H{"username": ticket.UserID, "challenge": ticket.Ticket})
+		return
+	}
+	ctx = proxmox.WithUserTicket(ctx, "", ticket)
+	principal, err := h.Directory.ResolveSessionPrincipal(ctx, ticket.UserID)
+	if err != nil {
+		if errors.Is(err, principals.ErrInvalidCredentials) || errors.Is(err, principals.ErrPrincipalNotFound) {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "account unavailable"})
+			return
+		}
+		httpx.WriteLoggedError(c, http.StatusBadGateway, "unable to read Proxmox account", "resolve signed-in user", err)
+		return
+	}
+	sealed, err := h.Auth.SealTicket(principal, ticket)
+	if err != nil {
+		httpx.WriteLoggedError(c, http.StatusInternalServerError, "failed to create session", "encrypt provider ticket", err)
+		return
+	}
+	refresh, session, err := h.Sessions.CreateSession(ctx, principal, c.GetHeader("User-Agent"), c.ClientIP(), sealed)
+	if err != nil {
 		httpx.WriteLoggedError(c, http.StatusInternalServerError, "failed to create session", "create auth session", err)
 		return
 	}
-
-	accessToken, accessExpiresAt, err := h.Auth.GenerateAccessToken(principal.ID, session.ID, username)
-	if err != nil {
-		_ = h.Sessions.RevokeSession(c.Request.Context(), refreshToken)
-		httpx.WriteLoggedError(c, http.StatusInternalServerError, "failed to create session", "sign access token", err)
-		return
-	}
-
-	httpx.SetAccessCookie(c, accessToken, accessExpiresAt, h.CookieSecure)
-	httpx.SetRefreshCookie(c, refreshToken, session.ExpiresAt, h.CookieSecure)
-
-	managementPermissions, err := h.managementPermissions(c.Request.Context(), principal.ID)
-	if err != nil {
-		_ = h.Sessions.RevokeSession(c.Request.Context(), refreshToken)
-		httpx.ClearAccessCookie(c, h.CookieSecure)
-		httpx.ClearRefreshCookie(c, h.CookieSecure)
-		httpx.WriteLoggedError(c, http.StatusInternalServerError, "failed to load access rules", "load management permissions on login", err)
-		return
-	}
-	groupCount, err := h.groupCount(c.Request.Context(), principal.ID)
-	if err != nil {
-		_ = h.Sessions.RevokeSession(c.Request.Context(), refreshToken)
-		httpx.ClearAccessCookie(c, h.CookieSecure)
-		httpx.ClearRefreshCookie(c, h.CookieSecure)
-		httpx.WriteLoggedError(c, http.StatusInternalServerError, "failed to load group memberships", "load group count on login", err)
-		return
-	}
-
-	c.JSON(http.StatusOK, authResponse{
-		User: authUser{
-			ID:                    principal.ID,
-			GroupCount:            groupCount,
-			Username:              username,
-			ManagementPermissions: managementPermissions,
-		},
-		AccessTokenExpiresAt: accessExpiresAt,
-	})
+	h.issueSession(c, refresh, session, ticket)
 }
 
 func (h *AuthHandler) Refresh(c *gin.Context) {
@@ -168,66 +126,55 @@ func (h *AuthHandler) Refresh(c *gin.Context) {
 		return
 	}
 
-	q := database.New(h.DB)
-	principal, err := q.GetPrincipalByID(c.Request.Context(), session.PrincipalID)
+	ticket, err := h.Sessions.RefreshTicket(c.Request.Context(), h.Auth, h.PX, session)
+	if err == nil {
+		ctx := proxmox.WithUserTicket(c.Request.Context(), session.ID.String(), ticket)
+		var id uuid.UUID
+		id, err = h.Directory.ResolveSessionPrincipal(ctx, ticket.UserID)
+		if err == nil && id != session.PrincipalID {
+			err = auth.ErrInvalidSession
+		}
+	}
 	if err != nil {
-		_ = h.Sessions.RevokeSession(c.Request.Context(), newRefreshToken)
-		httpx.ClearAccessCookie(c, h.CookieSecure)
-		httpx.ClearRefreshCookie(c, h.CookieSecure)
-		if errors.Is(err, pgx.ErrNoRows) {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "user no longer exists"})
+		if errors.Is(err, auth.ErrInvalidSession) || errors.Is(err, principals.ErrInvalidCredentials) || errors.Is(err, principals.ErrPrincipalNotFound) {
+			_ = h.Sessions.RevokeSession(c.Request.Context(), newRefreshToken)
+			httpx.ClearAccessCookie(c, h.CookieSecure)
+			httpx.ClearRefreshCookie(c, h.CookieSecure)
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "sign in again"})
 			return
 		}
-		httpx.WriteLoggedError(c, http.StatusInternalServerError, "authentication service unavailable", "lookup principal by id", err)
+		// The refresh token may already have rotated while Proxmox was unavailable.
+		httpx.SetRefreshCookie(c, newRefreshToken, session.ExpiresAt, h.CookieSecure)
+		httpx.WriteLoggedError(c, http.StatusBadGateway, "authentication service unavailable", "refresh Proxmox account", err)
 		return
 	}
+	h.issueSession(c, newRefreshToken, session, ticket)
+}
 
-	username := ""
-	if principal.Name != nil {
-		username = *principal.Name
-	}
-	if username == "" {
-		username = principal.ExternalID
-	}
-
-	accessToken, accessExpiresAt, err := h.Auth.GenerateAccessToken(principal.ID, session.ID, username)
+func (h *AuthHandler) issueSession(c *gin.Context, refresh string, session auth.Session, ticket proxmox.TicketAuthResult) {
+	ctx := authorization.WithPrincipalCache(proxmox.WithUserTicket(c.Request.Context(), session.ID.String(), ticket))
+	token, expires, err := h.Auth.GenerateAccessToken(session.PrincipalID, session.ID, ticket.UserID)
 	if err != nil {
-		_ = h.Sessions.RevokeSession(c.Request.Context(), newRefreshToken)
-		httpx.ClearAccessCookie(c, h.CookieSecure)
-		httpx.ClearRefreshCookie(c, h.CookieSecure)
+		_ = h.Sessions.RevokeSession(ctx, refresh)
 		httpx.WriteLoggedError(c, http.StatusInternalServerError, "failed to create session", "sign access token", err)
 		return
 	}
-
-	httpx.SetAccessCookie(c, accessToken, accessExpiresAt, h.CookieSecure)
-	httpx.SetRefreshCookie(c, newRefreshToken, session.ExpiresAt, h.CookieSecure)
-
-	managementPermissions, err := h.managementPermissions(c.Request.Context(), principal.ID)
+	permissions, err := h.managementPermissions(ctx, session.PrincipalID)
 	if err != nil {
-		_ = h.Sessions.RevokeSession(c.Request.Context(), newRefreshToken)
-		httpx.ClearAccessCookie(c, h.CookieSecure)
-		httpx.ClearRefreshCookie(c, h.CookieSecure)
-		httpx.WriteLoggedError(c, http.StatusInternalServerError, "failed to load access rules", "load management permissions on refresh", err)
+		_ = h.Sessions.RevokeSession(ctx, refresh)
+		httpx.WriteLoggedError(c, http.StatusInternalServerError, "failed to read management permissions", "session permissions", err)
 		return
 	}
-	groupCount, err := h.groupCount(c.Request.Context(), principal.ID)
+	count, err := h.groupCount(ctx, session.PrincipalID)
 	if err != nil {
-		_ = h.Sessions.RevokeSession(c.Request.Context(), newRefreshToken)
-		httpx.ClearAccessCookie(c, h.CookieSecure)
-		httpx.ClearRefreshCookie(c, h.CookieSecure)
-		httpx.WriteLoggedError(c, http.StatusInternalServerError, "failed to load group memberships", "load group count on refresh", err)
+		_ = h.Sessions.RevokeSession(ctx, refresh)
+		httpx.WriteLoggedError(c, http.StatusInternalServerError, "failed to read account groups", "session memberships", err)
 		return
 	}
-
-	c.JSON(http.StatusOK, authResponse{
-		User: authUser{
-			ID:                    principal.ID,
-			GroupCount:            groupCount,
-			Username:              username,
-			ManagementPermissions: managementPermissions,
-		},
-		AccessTokenExpiresAt: accessExpiresAt,
-	})
+	httpx.SetAccessCookie(c, token, expires, h.CookieSecure)
+	httpx.SetRefreshCookie(c, refresh, session.ExpiresAt, h.CookieSecure)
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, authResponse{User: authUser{ID: session.PrincipalID, Username: ticket.UserID, GroupCount: count, ManagementPermissions: permissions}, AccessTokenExpiresAt: expires})
 }
 
 func (h *AuthHandler) Logout(c *gin.Context) {
@@ -297,10 +244,6 @@ func (h *AuthHandler) groupCount(
 		return 0, nil
 	}
 
-	groups, err := database.New(h.DB).GetUserGroups(ctx, principalID)
-	if err != nil {
-		return 0, err
-	}
-
-	return len(groups), nil
+	membership, err := h.Authz.Membership(ctx, principalID)
+	return membership.GroupCount, err
 }

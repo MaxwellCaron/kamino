@@ -112,7 +112,7 @@ func (e *Executor) PowerAction(ctx context.Context, target Target, action PowerA
 		return err
 	}
 
-	go e.waitForObservedVMStatus(target.VMID, action.ExpectedStatus())
+	go e.waitForObservedVMStatus(ctx, target.VMID, action.ExpectedStatus())
 
 	return nil
 }
@@ -147,7 +147,7 @@ func (e *Executor) DeleteVM(ctx context.Context, target Target) error {
 		return fmt.Errorf("Proxmox deleted VM %d. Inventory reconciliation is pending: %w", target.VMID, err)
 	}
 
-	go e.waitForVMRemoval(target.VMID)
+	go e.waitForVMRemoval(ctx, target.VMID)
 	return nil
 }
 
@@ -169,23 +169,23 @@ func (e *Executor) RollbackSnapshot(
 	return e.px.RollbackSnapshot(ctx, target.GuestType, target.Node, target.VMID, snapname)
 }
 
-func (e *Executor) waitForObservedVMStatus(vmid int, expectedStatus string) {
+func (e *Executor) waitForObservedVMStatus(parent context.Context, vmid int, expectedStatus string) {
 	if e.notifier == nil {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 20*time.Second)
 	defer cancel()
 
 	_ = e.notifier.RefreshUntilStatus(ctx, vmid, expectedStatus)
 }
 
-func (e *Executor) waitForVMRemoval(vmid int) {
+func (e *Executor) waitForVMRemoval(parent context.Context, vmid int) {
 	if e.notifier == nil {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 20*time.Second)
 	defer cancel()
 
 	_ = e.notifier.RefreshUntilAbsent(ctx, vmid)

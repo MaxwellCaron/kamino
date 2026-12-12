@@ -1,7 +1,6 @@
 package pods
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -184,7 +183,7 @@ func TestEnsureVNetsValidAllowsLANOnlyTarget(t *testing.T) {
 	})
 
 	if reqErr := handler.ensureVNetsValid(
-		context.Background(),
+		podTestUserContext(t),
 		[]string{"personal", ""},
 		nil,
 	); reqErr != nil {

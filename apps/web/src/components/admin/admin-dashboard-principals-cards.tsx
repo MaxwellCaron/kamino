@@ -17,22 +17,22 @@ import { buttonVariants } from "@workspace/ui/components/button"
 
 type AdminDashboardPrincipalsCardsProps = {
   groupColumns: Array<ColumnDef<AppTableFeatures, ApiPrincipal>>
-  recentGroups: Array<ApiPrincipal>
+  groupPreview: Array<ApiPrincipal>
   groupsError: Error | null
   isGroupsLoading: boolean
   userColumns: Array<ColumnDef<AppTableFeatures, ApiPrincipal>>
-  recentUsers: Array<ApiPrincipal>
+  userPreview: Array<ApiPrincipal>
   usersError: Error | null
   isUsersLoading: boolean
 }
 
 export function AdminDashboardPrincipalsCards({
   groupColumns,
-  recentGroups,
+  groupPreview,
   groupsError,
   isGroupsLoading,
   userColumns,
-  recentUsers,
+  userPreview,
   usersError,
   isUsersLoading,
 }: AdminDashboardPrincipalsCardsProps) {
@@ -44,7 +44,7 @@ export function AdminDashboardPrincipalsCards({
             Groups
           </CardTitle>
           <CardDescription className="text-sm text-muted-foreground">
-            Last five created group principals.
+            Up to five groups, sorted by name.
           </CardDescription>
           <CardAction>
             <Link to="/admin/principals/groups" className={buttonVariants()}>
@@ -56,7 +56,7 @@ export function AdminDashboardPrincipalsCards({
         <CardContent className="px-0">
           <SimpleDataTable
             columns={groupColumns}
-            data={recentGroups}
+            data={groupPreview}
             error={groupsError}
             getRowId={(principal: ApiPrincipal) => principal.id}
             isLoading={isGroupsLoading}
@@ -70,7 +70,7 @@ export function AdminDashboardPrincipalsCards({
             Users
           </CardTitle>
           <CardDescription className="text-sm text-muted-foreground">
-            Last five created user principals.
+            Up to five users, sorted by name.
           </CardDescription>
           <CardAction>
             <Link to="/admin/principals/users" className={buttonVariants()}>
@@ -82,7 +82,7 @@ export function AdminDashboardPrincipalsCards({
         <CardContent className="px-0">
           <SimpleDataTable
             columns={userColumns}
-            data={recentUsers}
+            data={userPreview}
             error={usersError}
             getRowId={(principal: ApiPrincipal) => principal.id}
             isLoading={isUsersLoading}

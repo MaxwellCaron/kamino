@@ -148,6 +148,14 @@ func IsMissingGuestConfig(err error, gt GuestType, node string, vmid int) bool {
 	return detail == expected
 }
 
+func ConfigIdentity(gt GuestType, config map[string]any, vmid int) (uuid.UUID, error) {
+	if gt == GuestLXC {
+		id, _, err := containerIdentity(getStringValue(config["meta"]), vmid)
+		return id, err
+	}
+	return parseVMUpstreamUUID(getStringValue(config["smbios1"]))
+}
+
 func (c *Client) GetVMIdentity(ctx context.Context, gt GuestType, node string, vmid int) (*VMIdentity, error) {
 	data, err := c.GetVMConfig(ctx, gt, node, vmid)
 	if err != nil {

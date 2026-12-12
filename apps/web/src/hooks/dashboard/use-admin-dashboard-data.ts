@@ -6,8 +6,7 @@ import { UserGroupIcon, UserIcon } from "@hugeicons/core-free-icons"
 import {
   buildStorageSummary,
   countInventoryStats,
-  getRecentPrincipals,
-  getRecentRequests,
+  getDirectoryPreview,
 } from "@/lib/admin/admin-dashboard"
 import {
   groupsQueryOptions,
@@ -17,14 +16,9 @@ import {
   nodesQueryOptions,
   storagesQueryOptions,
 } from "@/lib/vms/proxmox-options-api"
-import {
-  requestSummariesQueryOptions,
-  requestSummaryCountQueryOptions,
-} from "@/lib/requests/requests-api"
 import { useQueries, useQuery } from "@tanstack/react-query"
 import type { ApiNode } from "@/lib/vms/vm-types"
 import { getPrincipalColumns } from "@/components/admin/admin-principal-columns"
-import { getRequestColumns } from "@/components/requests/requests-columns"
 import { inventoryTreeQueryOptions } from "@/lib/inventory/inventory-api"
 import { useMemo } from "react"
 
@@ -38,42 +32,35 @@ const EMPTY_STORAGE_SUMMARY: DashboardStorageSummary = {
 
 function getAdminDashboardState({
   adminStats,
-  completedRequestsTotalError,
   inventoryError,
+  usersError,
+  groupsError,
   isClusterCapacityLoading,
-  isCompletedRequestsTotalLoading,
   isGroupsLoading,
   isInventoryLoading,
-  isPendingRequestsLoading,
-  isPendingRequestsTotalLoading,
   isUsersLoading,
   nodesData,
   nodesError,
   storageSummary,
 }: {
   adminStats: AdminStats | null
-  completedRequestsTotalError: Error | null
   inventoryError: Error | null
+  usersError: Error | null
+  groupsError: Error | null
   isClusterCapacityLoading: boolean
-  isCompletedRequestsTotalLoading: boolean
   isGroupsLoading: boolean
   isInventoryLoading: boolean
-  isPendingRequestsLoading: boolean
-  isPendingRequestsTotalLoading: boolean
   isUsersLoading: boolean
   nodesData: Array<ApiNode> | undefined
   nodesError: Error | null
   storageSummary: DashboardStorageSummary | null
 }) {
   const nodes = nodesData ?? []
-  const primaryStatsError = inventoryError ?? completedRequestsTotalError
+  const primaryStatsError = inventoryError ?? usersError ?? groupsError
   const isLoading =
     isUsersLoading ||
     isGroupsLoading ||
     isInventoryLoading ||
-    isPendingRequestsLoading ||
-    isPendingRequestsTotalLoading ||
-    isCompletedRequestsTotalLoading ||
     isClusterCapacityLoading
   const isEmpty =
     !isLoading &&
@@ -96,9 +83,7 @@ function getAdminDashboardState({
   }
 }
 
-export function useAdminDashboardData(
-  onOpenRequest: (requestId: string) => void
-) {
+export function useAdminDashboardData() {
   const {
     data: users,
     error: usersError,
@@ -115,21 +100,6 @@ export function useAdminDashboardData(
     isLoading: isInventoryLoading,
   } = useQuery(inventoryTreeQueryOptions)
   const {
-    data: pendingRequestsData,
-    error: pendingRequestsError,
-    isLoading: isPendingRequestsLoading,
-  } = useQuery(requestSummariesQueryOptions("pending"))
-  const {
-    data: pendingRequestsTotal,
-    error: pendingRequestsTotalError,
-    isLoading: isPendingRequestsTotalLoading,
-  } = useQuery(requestSummaryCountQueryOptions("pending"))
-  const {
-    data: completedRequestsTotal,
-    error: completedRequestsTotalError,
-    isLoading: isCompletedRequestsTotalLoading,
-  } = useQuery(requestSummaryCountQueryOptions("completed"))
-  const {
     data: nodesData,
     error: nodesError,
     isLoading: isNodesLoading,
@@ -141,16 +111,6 @@ export function useAdminDashboardData(
   )
   const storageQueries = useQueries({ queries: storageQueryOptions })
 
-  const requestColumns = useMemo(
-    () =>
-      getRequestColumns({
-        onOpen: (request) => onOpenRequest(request.id),
-        selectable: false,
-        tree: inventoryTree,
-        excludeColumns: ["status", "reviewer_username", "updated_at"],
-      }),
-    [inventoryTree, onOpenRequest]
-  )
   const userColumns = useMemo(
     () => getPrincipalColumns({ icon: UserIcon, label: "User" }),
     []
@@ -160,19 +120,12 @@ export function useAdminDashboardData(
     []
   )
 
-  const pendingRequests = useMemo(
-    () =>
-      pendingRequestsError || !pendingRequestsData
-        ? []
-        : getRecentRequests(pendingRequestsData),
-    [pendingRequestsData, pendingRequestsError]
-  )
-  const recentUsers = useMemo(
-    () => (usersError || !users ? [] : getRecentPrincipals(users)),
+  const userPreview = useMemo(
+    () => (usersError || !users ? [] : getDirectoryPreview(users)),
     [users, usersError]
   )
-  const recentGroups = useMemo(
-    () => (groupsError || !groups ? [] : getRecentPrincipals(groups)),
+  const groupPreview = useMemo(
+    () => (groupsError || !groups ? [] : getDirectoryPreview(groups)),
     [groups, groupsError]
   )
 
@@ -181,13 +134,9 @@ export function useAdminDashboardData(
       usersError ||
       groupsError ||
       inventoryError ||
-      pendingRequestsTotalError ||
-      completedRequestsTotalError ||
       !users ||
       !groups ||
-      !inventoryTree ||
-      pendingRequestsTotal === undefined ||
-      completedRequestsTotal === undefined
+      !inventoryTree
     ) {
       return null
     }
@@ -199,20 +148,8 @@ export function useAdminDashboardData(
       folders,
       vms,
       templates,
-      requests: pendingRequestsTotal + completedRequestsTotal,
     }
-  }, [
-    users,
-    groups,
-    inventoryTree,
-    pendingRequestsTotal,
-    completedRequestsTotal,
-    usersError,
-    groupsError,
-    inventoryError,
-    pendingRequestsTotalError,
-    completedRequestsTotalError,
-  ])
+  }, [users, groups, inventoryTree, usersError, groupsError, inventoryError])
 
   const storageSummary = useMemo(() => {
     if (nodesError || !nodesData) {
@@ -235,15 +172,12 @@ export function useAdminDashboardData(
 
   const dashboardState = getAdminDashboardState({
     adminStats,
-    completedRequestsTotalError:
-      pendingRequestsTotalError ?? completedRequestsTotalError,
     inventoryError,
+    usersError,
+    groupsError,
     isClusterCapacityLoading,
-    isCompletedRequestsTotalLoading,
     isGroupsLoading,
     isInventoryLoading,
-    isPendingRequestsLoading,
-    isPendingRequestsTotalLoading,
     isUsersLoading,
     nodesData,
     nodesError,
@@ -259,20 +193,13 @@ export function useAdminDashboardData(
       storageSummary: dashboardState.cluster.storageSummary,
     },
     header: { stats: adminStats },
-    inventoryTree,
-    pendingRequests: {
-      columns: requestColumns,
-      data: pendingRequests,
-      error: pendingRequestsError,
-      isLoading: isPendingRequestsLoading,
-    },
     principals: {
       groupColumns,
-      recentGroups,
+      groupPreview,
       groupsError,
       isGroupsLoading,
       userColumns,
-      recentUsers,
+      userPreview,
       usersError,
       isUsersLoading,
     },

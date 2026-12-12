@@ -42,9 +42,9 @@ func TestManagerCloneFolderName(t *testing.T) {
 			want:         "team_blue",
 		},
 		{
-			name:         "leading digits are preserved",
+			name:         "leading digits receive a pool-safe prefix",
 			displayLabel: "123user",
-			want:         "123user",
+			want:         "User-123user",
 		},
 		{
 			name:         "long name is truncated without suffix",
@@ -65,7 +65,7 @@ func TestManagerCloneFolderName(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := managerCloneFolderName(tt.displayLabel)
+			got, err := cloneFolderName(tt.displayLabel)
 			if tt.wantErr {
 				if err == nil {
 					t.Errorf("expected error, got %q", got)

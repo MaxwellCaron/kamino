@@ -5,7 +5,7 @@ import type { UseMutationResult } from "@tanstack/react-query"
 export type SnapshotTablePermissions = {
   canView: boolean
   canManage: boolean
-  canRequest: boolean
+  canRollback: boolean
 }
 
 export type SnapshotTableRowActionsProps = {
@@ -13,7 +13,6 @@ export type SnapshotTableRowActionsProps = {
   itemId: string
   permissions: SnapshotTablePermissions
   onOpenConfirm: (config: ConfirmConfig) => void
-  onOpenRequestRollback: (snapshotName: string) => void
   rollback: UseMutationResult<
     unknown,
     Error,
@@ -21,12 +20,6 @@ export type SnapshotTableRowActionsProps = {
     unknown
   >
   remove: UseMutationResult<
-    unknown,
-    Error,
-    { itemId: string; snapname: string },
-    unknown
-  >
-  submitRollbackRequest: UseMutationResult<
     unknown,
     Error,
     { itemId: string; snapname: string },

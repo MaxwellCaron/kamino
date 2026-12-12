@@ -240,3 +240,12 @@ export async function deletePublishedPod(id: string): Promise<void> {
     method: "DELETE",
   })
 }
+
+export const publishRolesQueryOptions = {
+  queryKey: ["proxmox", "roles"] as const,
+  queryFn: () =>
+    apiJson<Array<{ roleid: string }>>(
+      "/api/v1/access/roles",
+      "load Proxmox roles"
+    ),
+}

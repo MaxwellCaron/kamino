@@ -5,51 +5,45 @@ import (
 	"sync"
 
 	"github.com/MaxwellCaron/kamino/database"
+	"github.com/MaxwellCaron/kamino/internal/principals"
 	"github.com/google/uuid"
 )
 
 type principalCacheKey struct{}
 
-// principalCache memoizes ListEffectivePrincipalIDs results
+// principalCache shares a live subject lookup across authorization checks in one request.
 type principalCache struct {
 	mu   sync.Mutex
-	data map[uuid.UUID][]uuid.UUID
+	data map[uuid.UUID]principals.Membership
 }
 
 // WithPrincipalCache returns a context carrying a per-request cache
 func WithPrincipalCache(ctx context.Context) context.Context {
 	return context.WithValue(ctx, principalCacheKey{}, &principalCache{
-		data: make(map[uuid.UUID][]uuid.UUID),
+		data: make(map[uuid.UUID]principals.Membership),
 	})
 }
 
-func loadEffectivePrincipalIDs(
-	ctx context.Context,
-	db dbtx,
-	principalID uuid.UUID,
-) ([]uuid.UUID, error) {
+func (s *Service) Membership(ctx context.Context, principalID uuid.UUID) (principals.Membership, error) {
 	cache, _ := ctx.Value(principalCacheKey{}).(*principalCache)
 	if cache != nil {
 		cache.mu.Lock()
-		ids, ok := cache.data[principalID]
-		cache.mu.Unlock()
-		if ok {
-			return ids, nil
+		defer cache.mu.Unlock()
+		if membership, ok := cache.data[principalID]; ok {
+			return membership, nil
 		}
 	}
-
-	ids, err := database.New(db).ListEffectivePrincipalIDs(ctx, principalID)
-	if err != nil {
-		return nil, err
+	var membership principals.Membership
+	var err error
+	if s.RealmMembership != nil {
+		membership, err = s.RealmMembership(ctx, principalID)
+	} else {
+		membership.PrincipalIDs, err = database.New(s.db).ListEffectivePrincipalIDs(ctx, principalID)
 	}
-
-	if cache != nil {
-		cache.mu.Lock()
-		cache.data[principalID] = ids
-		cache.mu.Unlock()
+	if err == nil && cache != nil {
+		cache.data[principalID] = membership
 	}
-
-	return ids, nil
+	return membership, err
 }
 
 func HasProtectedPrincipalAccess(
@@ -62,24 +56,20 @@ func HasProtectedPrincipalAccess(
 		return false, nil
 	}
 
-	effectivePrincipalIDs, err := loadEffectivePrincipalIDs(ctx, db, principalID)
+	effectivePrincipalIDs, err := database.New(db).ListEffectivePrincipalIDs(ctx, principalID)
 	if err != nil {
 		return false, err
 	}
 
-	for _, effectivePrincipalID := range effectivePrincipalIDs {
+	return containsProtectedPrincipal(effectivePrincipalIDs, protectedPrincipalIDs), nil
+}
+
+func containsProtectedPrincipal(ids []uuid.UUID, protectedPrincipalIDs map[uuid.UUID]struct{}) bool {
+	for _, effectivePrincipalID := range ids {
 		if _, ok := protectedPrincipalIDs[effectivePrincipalID]; ok {
-			return true, nil
+			return true
 		}
 	}
 
-	return false, nil
-}
-
-func targetKindForInventoryItemKind(kind database.InventoryItemKind) InventoryPermissionTargetKind {
-	if kind == database.InventoryItemKindFolder {
-		return InventoryPermissionTargetKindFolder
-	}
-
-	return InventoryPermissionTargetKindVM
+	return false
 }

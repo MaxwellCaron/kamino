@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/MaxwellCaron/kamino/database"
+	"github.com/MaxwellCaron/kamino/internal/nativeinventory"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -37,6 +38,7 @@ const MaxFolderDescriptionLength = 256
 const maxProxmoxPoolDepth = 3
 
 type Service struct {
+	Native                   *nativeinventory.Service
 	db                       *pgxpool.Pool
 	notifier                 *Notifier
 	protectedACLPrincipalIDs map[uuid.UUID]struct{}
@@ -178,6 +180,10 @@ func (s *Service) notifyTx(ctx context.Context, tx pgx.Tx, itemID uuid.UUID) {
 }
 
 func (s *Service) notify(ctx context.Context, exec database.DBTX, itemID ...*uuid.UUID) {
+	if s.Native != nil {
+		s.Native.Invalidate()
+	}
+
 	if s.notifier == nil {
 		return
 	}

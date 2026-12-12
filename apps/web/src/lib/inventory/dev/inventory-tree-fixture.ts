@@ -1,17 +1,10 @@
-import type {
-  ApiTreeNode,
-  ApiTreeNodePermissions,
-} from "../inventory-types"
-import { InventoryPermissionBits } from "../inventory-permissions"
+import type { ApiTreeNode, ApiTreeNodePermissions } from "../inventory-types"
+import { InventoryPermissionKeys } from "../inventory-permissions"
 
 const PODS_PER_TEAM = 5
 const VMS_PER_POD = 40
 
-const VIEW_ONLY_PERMISSIONS: ApiTreeNodePermissions = {
-  allowed_mask: InventoryPermissionBits.view,
-  denied_mask: 0,
-  request_mask: 0,
-}
+const VIEW_ONLY_PERMISSIONS: ApiTreeNodePermissions = [InventoryPermissionKeys.view]
 
 export function createInventoryTreeFixture(
   vmCount: number

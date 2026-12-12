@@ -3,7 +3,6 @@ package streams
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -13,7 +12,6 @@ import (
 	"github.com/MaxwellCaron/kamino/internal/inventory"
 	"github.com/MaxwellCaron/kamino/internal/podprogress"
 	"github.com/MaxwellCaron/kamino/internal/proxmox/vmstatus"
-	requestqueue "github.com/MaxwellCaron/kamino/internal/requests"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 )
@@ -23,16 +21,10 @@ type eventsAuthz interface {
 	FilterVisibleStatuses(ctx context.Context, principalID uuid.UUID, statuses map[int]string) (map[int]string, error)
 }
 
-type eventsRequestService interface {
-	EnsureQueueAccess(ctx context.Context, principalID uuid.UUID) error
-	Subscribe() (<-chan requestqueue.Event, func())
-}
-
 type EventsHandler struct {
 	PodProgress       publishProgressSource
 	InventoryNotifier *inventory.Notifier
 	VMNotifier        *vmstatus.Notifier
-	Requests          eventsRequestService
 	Authz             eventsAuthz
 	Sessions          httpx.LiveSessionValidator
 }
@@ -65,7 +57,7 @@ func (h *EventsHandler) Stream(c *gin.Context) {
 		return
 	}
 
-	if h.InventoryNotifier == nil && h.VMNotifier == nil && h.Requests == nil && h.PodProgress == nil {
+	if h.InventoryNotifier == nil && h.VMNotifier == nil && h.PodProgress == nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "events unavailable"})
 		return
 	}
@@ -112,13 +104,6 @@ func (h *EventsHandler) Stream(c *gin.Context) {
 		}
 	}
 
-	var requestEvents <-chan requestqueue.Event
-	if h.Requests != nil {
-		events, unsubscribe := h.Requests.Subscribe()
-		defer unsubscribe()
-		requestEvents = events
-	}
-
 	var publishProgressEvents <-chan podprogress.Snapshot
 	if h.Authz != nil && h.PodProgress != nil {
 		events, unsubscribe := h.PodProgress.SubscribePublish()
@@ -142,7 +127,7 @@ func (h *EventsHandler) Stream(c *gin.Context) {
 	heartbeat := time.NewTicker(httpx.LiveCheckInterval)
 	defer heartbeat.Stop()
 
-	h.streamLoop(c, principalID, sessionID, flusher, inventoryEvents, vmEvents, requestEvents, publishProgressEvents, heartbeat.C)
+	h.streamLoop(c, principalID, sessionID, flusher, inventoryEvents, vmEvents, publishProgressEvents, heartbeat.C)
 }
 
 func (h *EventsHandler) streamLoop(
@@ -152,7 +137,6 @@ func (h *EventsHandler) streamLoop(
 	flusher http.Flusher,
 	inventoryEvents <-chan inventory.Event,
 	vmEvents <-chan vmstatus.Event,
-	requestEvents <-chan requestqueue.Event,
 	publishProgressEvents <-chan podprogress.Snapshot,
 	heartbeatTick <-chan time.Time,
 ) {
@@ -190,26 +174,6 @@ func (h *EventsHandler) streamLoop(
 				return
 			}
 			flusher.Flush()
-		case event, ok := <-requestEvents:
-			if !ok {
-				requestEvents = nil
-				continue
-			}
-			send, err := h.authorizeRequestEvent(c.Request.Context(), principalID, event)
-			if err != nil {
-				log.Printf("sse request event authorization failed: %v", err)
-				return
-			}
-			if !send {
-				continue
-			}
-			if event.Type == "" {
-				event.Type = "request.changed"
-			}
-			if err := writeSSEvent(c.Writer, event.Type, event); err != nil {
-				return
-			}
-			flusher.Flush()
 		case event, ok := <-publishProgressEvents:
 			if !ok {
 				publishProgressEvents = nil
@@ -235,31 +199,6 @@ func (h *EventsHandler) streamLoop(
 			flusher.Flush()
 		}
 	}
-}
-
-// authorizeRequestEvent reports whether to send event; a non-nil error means close the stream instead of skipping it.
-func (h *EventsHandler) authorizeRequestEvent(
-	ctx context.Context,
-	principalID uuid.UUID,
-	event requestqueue.Event,
-) (send bool, err error) {
-	if event.RequestID == nil || event.RequesterPrincipalID == nil {
-		return false, nil
-	}
-	if *event.RequesterPrincipalID == principalID {
-		return true, nil
-	}
-	if h.Requests == nil {
-		return false, nil
-	}
-
-	if qErr := h.Requests.EnsureQueueAccess(httpx.FreshAuthzContext(ctx), principalID); qErr != nil {
-		if errors.Is(qErr, requestqueue.ErrRequestForbidden) {
-			return false, nil
-		}
-		return false, qErr
-	}
-	return true, nil
 }
 
 // filterVMStatuses recomputes visible VM statuses with a fresh principal cache each call.

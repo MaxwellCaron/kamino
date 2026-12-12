@@ -51,11 +51,7 @@ const testFolder: ApiTreeNode = {
   name: "Test Folder",
   kind: "folder",
   description: "Folder purpose text",
-  permissions: {
-    allowed_mask: 0,
-    denied_mask: 0,
-    request_mask: 0,
-  },
+  permissions: [],
   children: [],
 }
 

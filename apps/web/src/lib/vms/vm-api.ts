@@ -8,7 +8,6 @@ import type {
   VmResources,
 } from "./vm-types"
 import { apiJson, apiVoid } from "@/lib/api/api-json"
-import type { ApiRequestDetail } from "@/lib/requests/request-types"
 import type { ApiVmMutationResult } from "@/lib/inventory/inventory-types"
 
 async function fetchVmStatuses(): Promise<Record<number, string>> {
@@ -60,21 +59,6 @@ export async function vmPowerAction(params: {
         action: params.action,
         item_ids: params.itemIds,
       }),
-    }
-  )
-}
-
-export async function submitInventoryPowerRequest(params: {
-  itemId: string
-  action: "start" | "shutdown" | "reboot" | "stop"
-}): Promise<ApiRequestDetail> {
-  return apiJson<ApiRequestDetail>(
-    `/api/v1/requests/inventory/items/${params.itemId}/vm/power`,
-    "submit power request",
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: params.action }),
     }
   )
 }
@@ -258,21 +242,6 @@ export async function rollbackSnapshot(params: {
   )
 }
 
-export async function submitInventorySnapshotRollbackRequest(params: {
-  itemId: string
-  snapname: string
-}): Promise<ApiRequestDetail> {
-  return apiJson<ApiRequestDetail>(
-    `/api/v1/requests/inventory/items/${params.itemId}/vm/snapshots/rollback`,
-    "submit snapshot rollback request",
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ snapname: params.snapname }),
-    }
-  )
-}
-
 export async function deleteSnapshot(params: {
   itemId: string
   snapname: string
@@ -301,21 +270,6 @@ export async function createSnapshot(params: {
         description: params.description,
         vmstate: params.vmstate,
       }),
-    }
-  )
-}
-
-export async function submitInventorySnapshotCreateRequest(params: {
-  itemId: string
-  snapname: string
-}): Promise<ApiRequestDetail> {
-  return apiJson<ApiRequestDetail>(
-    `/api/v1/requests/inventory/items/${params.itemId}/vm/snapshots`,
-    "submit snapshot request",
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ snapname: params.snapname }),
     }
   )
 }

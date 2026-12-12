@@ -23,23 +23,9 @@ type Config struct {
 	ProxmoxNodes              string `envconfig:"PROXMOX_NODES" required:"true"`
 	ProxmoxSPICEProxyHost     string `envconfig:"PROXMOX_SPICE_PROXY_HOST"`
 	ProxmoxSharedStorageNames string `envconfig:"PROXMOX_SHARED_STORAGE_NAMES"`
-	ProxmoxInitialSyncEnabled bool   `envconfig:"PROXMOX_INITIAL_SYNC_ENABLED" default:"true"`
 
-	// --- Principal provider (required) ---
-	PrincipalProvider            string `envconfig:"PRINCIPAL_PROVIDER" required:"true"`
-	PrincipalInitialSyncEnabled  bool   `envconfig:"PRINCIPAL_INITIAL_SYNC_ENABLED" default:"true"`
 	PrincipalBootstrapAdminGroup string `envconfig:"PRINCIPAL_BOOTSTRAP_ADMIN_GROUP"`
 	ProxmoxAuthRealm             string `envconfig:"PROXMOX_AUTH_REALM" default:"pve"`
-	ProxmoxManagedUserRealm      string `envconfig:"PROXMOX_MANAGED_USER_REALM"`
-
-	// --- Active Directory / LDAP (required when PRINCIPAL_PROVIDER=active_directory) ---
-	LDAPUrl          string `envconfig:"LDAP_URL"`
-	LDAPBindDN       string `envconfig:"LDAP_BIND_DN"`
-	LDAPBindPassword string `envconfig:"LDAP_BIND_PASSWORD"`
-	LDAPSearchBaseDN string `envconfig:"LDAP_SEARCH_BASE_DN"`
-	LDAPUserOU       string `envconfig:"LDAP_USER_OU"`
-	LDAPGroupOU      string `envconfig:"LDAP_GROUP_OU"`
-	LDAPInsecure     bool   `envconfig:"LDAP_INSECURE" default:"false"`
 
 	// --- Inventory folder item IDs (optional) ---
 	TemplatesFolderItemID    string `envconfig:"TEMPLATES_FOLDER_ITEM_ID"`

@@ -42,8 +42,8 @@ func TestRunBoundedVMTemplateConversionsRespectsOperationLimit(t *testing.T) {
 
 		done := make(chan []boundedVMTemplateOutcome, 1)
 		go func() {
-			done <- runBoundedVMTemplateConversions(context.Background(), 2, targets, acquireFn, func(ctx context.Context, target vmactions.Target) (bool, bool, error) {
-				return true, false, nil
+			done <- runBoundedVMTemplateConversions(context.Background(), 2, targets, acquireFn, func(ctx context.Context, target vmactions.Target) (bool, error) {
+				return true, nil
 			})
 		}()
 
@@ -94,12 +94,12 @@ func TestRunBoundedVMTemplateConversionsAttemptsAllTargetsAfterFailure(t *testin
 
 	outcomes := runBoundedVMTemplateConversions(context.Background(), 2, targets, func(ctx context.Context) (func(), error) {
 		return func() {}, nil
-	}, func(ctx context.Context, target vmactions.Target) (bool, bool, error) {
+	}, func(ctx context.Context, target vmactions.Target) (bool, error) {
 		attempted.Store(target.ItemID, true)
 		if target.ItemID == targets[1].ItemID {
-			return true, false, errBoom
+			return true, errBoom
 		}
-		return true, false, nil
+		return true, nil
 	})
 
 	for _, target := range targets {
@@ -128,9 +128,9 @@ func TestRunBoundedVMTemplateConversionsPreservesOrderAndSkipsLXC(t *testing.T) 
 	outcomes := runBoundedVMTemplateConversions(context.Background(), 2, targets, func(ctx context.Context) (func(), error) {
 		acquireCount.Add(1)
 		return func() {}, nil
-	}, func(ctx context.Context, target vmactions.Target) (bool, bool, error) {
+	}, func(ctx context.Context, target vmactions.Target) (bool, error) {
 		convertCount.Add(1)
-		return true, false, nil
+		return true, nil
 	})
 
 	if len(outcomes) != 3 {
@@ -172,9 +172,9 @@ func TestRunBoundedVMTemplateConversionsDoesNotStartBeforeAdmission(t *testing.T
 
 	done := make(chan []boundedVMTemplateOutcome, 1)
 	go func() {
-		done <- runBoundedVMTemplateConversions(context.Background(), 1, targets, acquireFn, func(ctx context.Context, target vmactions.Target) (bool, bool, error) {
+		done <- runBoundedVMTemplateConversions(context.Background(), 1, targets, acquireFn, func(ctx context.Context, target vmactions.Target) (bool, error) {
 			convertStarted.Store(true)
-			return true, false, nil
+			return true, nil
 		})
 	}()
 
@@ -205,8 +205,8 @@ func TestRunBoundedVMTemplateConversionsReleasesAfterActionError(t *testing.T) {
 		return func() { active.Add(-1) }, nil
 	}
 
-	outcomes := runBoundedVMTemplateConversions(context.Background(), 1, targets, acquireFn, func(ctx context.Context, target vmactions.Target) (bool, bool, error) {
-		return true, false, errors.New("convert failed")
+	outcomes := runBoundedVMTemplateConversions(context.Background(), 1, targets, acquireFn, func(ctx context.Context, target vmactions.Target) (bool, error) {
+		return true, errors.New("convert failed")
 	})
 	if outcomes[0].err == nil {
 		t.Fatal("expected convert error")
