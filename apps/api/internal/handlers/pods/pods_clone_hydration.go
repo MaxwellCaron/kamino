@@ -3,97 +3,20 @@ package pods
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/MaxwellCaron/kamino/database"
 	"github.com/MaxwellCaron/kamino/internal/proxmox"
 	"github.com/MaxwellCaron/kamino/internal/proxmox/vmstatus"
+	"github.com/MaxwellCaron/kamino/internal/proxmoxinventory"
 	"github.com/google/uuid"
 )
-
-func clonedPodVMResponseFromRow(
-	row database.ListClonedPodVMsRow,
-	status string,
-	resource vmstatus.VMResources,
-	uptime *int64,
-) clonedPodVMResponse {
-	return clonedPodVMResponse{
-		ID:         row.InventoryItemID,
-		Name:       row.Name,
-		Status:     status,
-		Resources:  resource,
-		Uptime:     uptime,
-		CPUCount:   row.CpuCount,
-		MemoryMB:   row.MemoryMb,
-		DiskGB:     row.DiskGb,
-		HostOctet:  row.HostOctet,
-		IsRouter:   row.IsRouter,
-		SegmentKey: row.SegmentKey,
-		Inventory: clonedPodVMInventoryResponse{
-			ItemID: row.InventoryItemID,
-		},
-	}
-}
-
-func filterVisibleClonedPodVMRows(
-	rows []database.ListClonedPodVMsRow,
-	visibleItemIDs map[uuid.UUID]struct{},
-) []database.ListClonedPodVMsRow {
-	filtered := make([]database.ListClonedPodVMsRow, 0, len(rows))
-	for _, row := range rows {
-		if _, ok := visibleItemIDs[row.InventoryItemID]; ok {
-			filtered = append(filtered, row)
-		}
-	}
-	return filtered
-}
-
-func vmStatusListFromRuntimeVMRows(
-	rows []database.ListClonedPodRuntimeVMsByCloneIDsRow,
-	statuses map[int]string,
-) []string {
-	vmStatusList := make([]string, 0, len(rows))
-	for _, row := range rows {
-		if row.Vmid == nil {
-			vmStatusList = append(vmStatusList, "missing")
-			continue
-		}
-		st, ok := statuses[int(*row.Vmid)]
-		if !ok {
-			vmStatusList = append(vmStatusList, "missing")
-			continue
-		}
-		vmStatusList = append(vmStatusList, st)
-	}
-	if len(vmStatusList) == 0 {
-		vmStatusList = []string{"missing"}
-	}
-	return vmStatusList
-}
-
-func aggregateClonedPodRuntimeStatusByClone(
-	vmRows []database.ListClonedPodRuntimeVMsByCloneIDsRow,
-	statuses map[int]string,
-) map[uuid.UUID]string {
-	vmsByClone := make(map[uuid.UUID][]database.ListClonedPodRuntimeVMsByCloneIDsRow)
-	for _, row := range vmRows {
-		vmsByClone[row.ClonedPodID] = append(vmsByClone[row.ClonedPodID], row)
-	}
-
-	result := make(map[uuid.UUID]string, len(vmsByClone))
-	for cloneID, rows := range vmsByClone {
-		result[cloneID] = clonedPodRuntimeStatus(vmStatusListFromRuntimeVMRows(rows, statuses))
-	}
-	return result
-}
 
 func (h *PodsHandler) hydrateClonedPod(
 	ctx context.Context,
 	q *database.Queries,
-	principalID uuid.UUID,
 	clone database.ClonedPods,
 ) (clonedPodResponse, error) {
-	vms, status, err := h.hydrateClonedPodVMs(ctx, q, principalID, clone.ID)
+	vms, status, err := h.hydrateClonedPodVMs(ctx, q, clone.ID)
 	if err != nil {
 		return clonedPodResponse{}, err
 	}
@@ -134,151 +57,113 @@ func (h *PodsHandler) hydrateClonedPod(
 func (h *PodsHandler) hydrateClonedPodVMs(
 	ctx context.Context,
 	q *database.Queries,
-	principalID uuid.UUID,
 	cloneID uuid.UUID,
 ) ([]clonedPodVMResponse, string, error) {
-	rows, err := q.ListClonedPodVMs(ctx, cloneID)
+	rows, err := q.ListClonedPodVMs(ctx, []uuid.UUID{cloneID})
 	if err != nil {
 		return nil, "", err
 	}
-
-	vmids := make([]int, 0, len(rows))
-	for _, row := range rows {
-		if row.Vmid != nil {
-			vmids = append(vmids, int(*row.Vmid))
-		}
-	}
-	statuses, resources, err := h.runtimeForVMIDs(ctx, vmids)
+	items, err := h.verifiedCloneMembers(ctx, rows)
 	if err != nil {
 		return nil, "", err
 	}
-
-	vmStatuses := make([]string, 0, len(rows))
-	for _, row := range rows {
-		vmStatuses = append(vmStatuses, h.runtimeStatusForClonedVMRow(ctx, row, statuses))
-	}
-	aggregateStatus := clonedPodRuntimeStatus(vmStatuses)
-
-	visibleItemIDs, err := h.visibleInventoryItemIDs(ctx, principalID)
-	if err != nil {
-		return nil, "", err
-	}
-	visibleRows := filterVisibleClonedPodVMRows(rows, visibleItemIDs)
-
-	response := make([]clonedPodVMResponse, 0, len(visibleRows))
-	for _, row := range visibleRows {
-		vmid := int32(0)
-		if row.Vmid != nil {
-			vmid = *row.Vmid
+	response := make([]clonedPodVMResponse, 0, len(rows))
+	statuses := make([]string, 0, len(rows))
+	for _, member := range rows {
+		var item proxmoxinventory.Item
+		if member.InventoryItemID != nil {
+			item = items[*member.InventoryItemID]
 		}
-		status := "missing"
-		resource := vmstatus.VMResources{}
-		var uptime *int64
-		if vmid > 0 {
-			status = h.runtimeStatusForClonedVMRow(ctx, row, statuses)
-			if value, ok := resources[int(vmid)]; ok {
-				resource = value
-				uptimeValue := value.Uptime
-				uptime = &uptimeValue
-			}
+		if item.Guest == nil {
+			statuses = append(statuses, "unavailable")
+			continue
 		}
-
-		response = append(response, clonedPodVMResponseFromRow(row, status, resource, uptime))
+		guest := item.Guest
+		statuses = append(statuses, guest.Status)
+		resources := vmstatus.FromGuest(*guest)
+		response = append(response, clonedPodVMResponse{
+			ID: item.ID, Name: item.Name, Status: guest.Status, Resources: resources, Uptime: &resources.Uptime,
+			CPUCount: item.CpuCount, MemoryMB: item.MemoryMb, DiskGB: item.DiskGb,
+			HostOctet: member.HostOctet, IsRouter: member.IsRouter, SegmentKey: member.SegmentKey,
+			Inventory: clonedPodVMInventoryResponse{ItemID: item.ID},
+		})
 	}
-
-	return response, aggregateStatus, nil
+	return response, clonedPodRuntimeStatus(statuses), nil
 }
 
-func (h *PodsHandler) runtimeStatusForClonedVMRow(
-	ctx context.Context,
-	row database.ListClonedPodVMsRow,
-	statuses map[int]string,
-) string {
-	if row.Vmid == nil {
-		return "missing"
+// A member whose reference was deleted still occupies its slot in the clone definition.
+func cloneMember(snapshot *proxmoxinventory.Snapshot, row database.ListClonedPodVMsRow) (proxmoxinventory.Item, bool) {
+	if row.InventoryItemID == nil {
+		return proxmoxinventory.Item{}, false
 	}
-
-	vmid := int(*row.Vmid)
-	status := "missing"
-	if value, ok := statuses[vmid]; ok {
-		status = strings.ToLower(strings.TrimSpace(value))
-	}
-
-	if status != "" && status != "unknown" && status != "missing" {
-		return status
-	}
-	if row.Node == nil || strings.TrimSpace(*row.Node) == "" || h.PX == nil {
-		if status == "" {
-			return "missing"
-		}
-		return status
-	}
-
-	directStatus, err := h.PX.GetVMRuntimeStatus(ctx, proxmox.GuestQEMU, strings.TrimSpace(*row.Node), vmid)
-	if err != nil {
-		if status == "" {
-			return "missing"
-		}
-		return status
-	}
-	return directStatus
+	item, err := snapshot.Item(*row.InventoryItemID)
+	return item, err == nil && item.Guest != nil && item.UpstreamUUID != uuid.Nil &&
+		!proxmox.IsVMIDOnlyIdentity(item.Guest.VMID, item.UpstreamUUID) && item.PinnedGuestType == item.Guest.Type && !item.Guest.IsTemplate() && item.PoolID == row.PoolPath
 }
 
-func (h *PodsHandler) visibleInventoryItemIDs(
-	ctx context.Context,
-	principalID uuid.UUID,
-) (map[uuid.UUID]struct{}, error) {
-	rows, err := h.Service.GetVisibleInventoryItems(ctx, principalID)
+func (h *PodsHandler) verifiedCloneMembers(ctx context.Context, rows []database.ListClonedPodVMsRow) (map[uuid.UUID]proxmoxinventory.Item, error) {
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	resources := h.Authz.Resources
+	snapshot, err := resources.List(ctx)
 	if err != nil {
 		return nil, err
 	}
-
-	ids := make(map[uuid.UUID]struct{}, len(rows))
+	ids := make([]uuid.UUID, 0, len(rows))
 	for _, row := range rows {
-		ids[row.ID] = struct{}{}
+		if item, ok := cloneMember(snapshot, row); ok {
+			ids = append(ids, item.ID)
+		}
 	}
-
-	return ids, nil
+	return resources.VerifiedGuests(ctx, snapshot, ids)
 }
 
-func (h *PodsHandler) clonedPodRuntimeStatusByCloneIDs(
+type cloneRuntime struct {
+	status  string
+	vmCount int32
+}
+
+func (h *PodsHandler) cloneRuntimeByID(
 	ctx context.Context,
 	q *database.Queries,
 	cloneIDs []uuid.UUID,
-) (map[uuid.UUID]string, error) {
+) (map[uuid.UUID]cloneRuntime, error) {
 	if len(cloneIDs) == 0 {
-		return map[uuid.UUID]string{}, nil
+		return nil, nil
 	}
 
-	vmRows, err := q.ListClonedPodRuntimeVMsByCloneIDs(ctx, cloneIDs)
+	vmRows, err := q.ListClonedPodVMs(ctx, cloneIDs)
 	if err != nil {
 		return nil, err
 	}
 
-	allVMIDs := make([]int, 0, len(vmRows))
+	items, err := h.verifiedCloneMembers(ctx, vmRows)
+	if err != nil {
+		return nil, err
+	}
+	statuses := make(map[uuid.UUID][]string)
+	counts := make(map[uuid.UUID]int32)
 	for _, row := range vmRows {
-		if row.Vmid != nil {
-			allVMIDs = append(allVMIDs, int(*row.Vmid))
+		status := "unavailable"
+		if row.InventoryItemID != nil {
+			if item, ok := items[*row.InventoryItemID]; ok {
+				status = item.Guest.Status
+				counts[row.ClonedPodID]++
+			}
 		}
+		statuses[row.ClonedPodID] = append(statuses[row.ClonedPodID], status)
 	}
-
-	statuses, _, err := h.runtimeForVMIDs(ctx, allVMIDs)
-	if err != nil {
-		return nil, err
-	}
-
-	byClone := aggregateClonedPodRuntimeStatusByClone(vmRows, statuses)
+	byClone := make(map[uuid.UUID]cloneRuntime, len(cloneIDs))
 	for _, id := range cloneIDs {
-		if _, ok := byClone[id]; !ok {
-			byClone[id] = clonedPodRuntimeStatus([]string{"missing"})
-		}
+		byClone[id] = cloneRuntime{status: clonedPodRuntimeStatus(statuses[id]), vmCount: counts[id]}
 	}
 	operations, err := q.ListUnfinishedCloneOperations(ctx, cloneIDs)
 	if err != nil {
 		return nil, err
 	}
 	for _, op := range operations {
-		byClone[op.ID] = cloneOperationStatus(op.NeedsReview)
+		byClone[op.ID] = cloneRuntime{status: cloneOperationStatus(op.NeedsReview), vmCount: counts[op.ID]}
 	}
 	return byClone, nil
 }

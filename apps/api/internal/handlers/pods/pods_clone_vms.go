@@ -293,7 +293,7 @@ func (h *PodsHandler) createClonedPodRecord(
 			PodID:                podID,
 			UserPrincipalID:      principalID,
 			FolderID:             folderID,
-			NetworkProfileKey:    &networkProfileKey,
+			NetworkProfileKey:    networkProfileKey,
 			CloneTargetKey:       cloneTarget.Key,
 			MinNetworkNumber:     cloneTarget.NetworkMin,
 			MaxNetworkNumber:     cloneTarget.NetworkMax,
@@ -351,7 +351,7 @@ func (h *PodsHandler) recordClonedPodDetails(
 		if err := q.InsertClonedPodVM(ctx, database.InsertClonedPodVMParams{
 			ClonedPodID:      clone.ID,
 			PublishedPodVmID: result.published.ID,
-			InventoryItemID:  result.clone.InventoryItemID,
+			InventoryItemID:  &result.clone.InventoryItemID,
 			HostOctet:        result.published.HostOctet,
 			SortOrder:        result.published.SortOrder,
 		}); err != nil {

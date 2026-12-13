@@ -29,12 +29,12 @@ type clonedVM struct {
 
 // cloneVMOptions holds concurrency/cleanup hooks; exactly one of batch or requestedVMID must be set.
 type cloneVMOptions struct {
-	poolID        string
-	expectedUUID  uuid.UUID
-	batch         *vmidalloc.Batch
-	requestedVMID *int
-	onStarted     func(clonedVM)
-	onSynced      func(clonedVM)
+	poolID          string
+	expectedUUID    uuid.UUID
+	batch           *vmidalloc.Batch
+	requestedVMID   *int
+	onStarted       func(clonedVM)
+	onGuestRecorded func(clonedVM)
 }
 
 const cloneTaskVMIDConflictRetryLimit = 3
@@ -72,7 +72,7 @@ func newPublishedPodTemplateIDs(
 }
 
 // cloneVMIntoFolder authorizes the source, clones it into the folder, stamps a
-// fresh identity, syncs pool membership, and imports it into the inventory.
+// fresh identity, and records the resulting guest reference.
 func (h *PodsHandler) cloneVMIntoFolder(
 	ctx context.Context,
 	principalID uuid.UUID,
@@ -137,12 +137,12 @@ func (h *PodsHandler) cloneVerifiedVMIntoFolder(
 			Err:         err,
 		}
 	}
-	clonedItemID, err := h.Importer.SyncVM(ctx, placement.FolderID, targetNode, newID, proxmox.GuestQEMU, opts.expectedUUID)
+	clonedItemID, err := h.Service.Resources.RecordCreatedGuest(ctx, targetNode, newID, opts.expectedUUID, placement.PoolID)
 	if err != nil {
 		return clonedVM{}, &httpx.RequestError{
 			Status:      http.StatusInternalServerError,
-			UserMessage: "vm cloned in Proxmox but failed to sync inventory metadata",
-			Operation:   "sync pod clone inventory metadata",
+			UserMessage: "VM cloned in Proxmox but its identity could not be recorded",
+			Operation:   "record pod clone identity",
 			Err:         err,
 		}
 	}
@@ -160,8 +160,8 @@ func (h *PodsHandler) cloneVerifiedVMIntoFolder(
 		VMID:            newID,
 		CloneTask:       started.CloneTask,
 	}
-	if opts.onSynced != nil {
-		opts.onSynced(clone)
+	if opts.onGuestRecorded != nil {
+		opts.onGuestRecorded(clone)
 	}
 
 	return clone, nil
@@ -330,14 +330,7 @@ func (h *PodsHandler) convertCloneToTemplate(ctx context.Context, clone clonedVM
 		}
 	}
 
-	if err := h.Importer.RefreshVM(ctx, clone.InventoryItemID); err != nil {
-		return &httpx.RequestError{
-			Status:      http.StatusInternalServerError,
-			UserMessage: "Pod VM clone converted in Proxmox but failed to update inventory metadata",
-			Operation:   "update published pod VM clone Pod Template VM state",
-			Err:         err,
-		}
-	}
+	h.Service.Resources.Invalidate()
 
 	h.Service.NotifyInventoryChanged(ctx, clone.InventoryItemID)
 

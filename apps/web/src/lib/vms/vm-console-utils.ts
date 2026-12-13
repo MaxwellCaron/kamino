@@ -3,7 +3,7 @@ const SPICE_DISPLAY_TYPES = new Set(["qxl", "virtio", "virtio-gl"])
 export const VNC_PERFORMANCE_QUALITY_LEVEL = 0
 export const VNC_PERFORMANCE_COMPRESSION_LEVEL = 9
 
-export function supportsNativeSpice(
+export function supportsSpiceDownload(
   guestType: "qemu" | "lxc" | undefined,
   display?: string | null
 ): boolean {

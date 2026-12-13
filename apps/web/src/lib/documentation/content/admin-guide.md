@@ -14,7 +14,7 @@ On the admin dashboard, open **Manage Kamino access** and choose a group to revi
 
 Open **Permissions** on a pool or guest. Choose an existing principal or use **New** to add a user or group. In **Customize Permissions**, use the **Proxmox roles** tab to assign roles, or switch to **Individual permissions** to grant specific privileges. **Save** stages the principal’s changes. **Submit** applies the staged assignments to Proxmox.
 
-Turning on an individual permission grants the privilege through a native role. Turning off an individual permission clears its direct grant. Group memberships, other assigned roles, and inherited permissions can still grant access. New assignments automatically propagate to descendants. Proxmox denies access when no applicable assignment grants the privilege.
+Turning on an individual permission grants the privilege through a Proxmox role. Turning off an individual permission clears its direct grant. Group memberships, other assigned roles, and inherited permissions can still grant access. New assignments automatically propagate to descendants. Proxmox denies access when no applicable assignment grants the privilege.
 
 ## SDN
 
@@ -37,7 +37,7 @@ published pod; existing development pods and clones are not moved.
 
 ## Operation recovery
 
-The published pods page lists interrupted operations with their VMIDs and observed tasks. Reconcile the listed resources before resolving the review. Kamino keeps retired request history in PostgreSQL. It checks previously recorded provider tasks until their outcomes are known.
+The published pods page lists interrupted operations with their VMIDs and observed tasks. Reconcile the listed resources before resolving the review.
 
 ## Audit logs
 

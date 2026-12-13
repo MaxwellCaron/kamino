@@ -13,9 +13,8 @@ import (
 	"github.com/MaxwellCaron/kamino/internal/authorization"
 	"github.com/MaxwellCaron/kamino/internal/handlertest"
 	"github.com/MaxwellCaron/kamino/internal/inventory"
-	"github.com/MaxwellCaron/kamino/internal/nativeinventory"
 	"github.com/MaxwellCaron/kamino/internal/proxmox"
-	"github.com/MaxwellCaron/kamino/internal/proxmoxsync"
+	"github.com/MaxwellCaron/kamino/internal/proxmoxinventory"
 	"github.com/MaxwellCaron/kamino/internal/vmidalloc"
 	"github.com/google/uuid"
 )
@@ -25,16 +24,12 @@ func podTestUserContext(t *testing.T) context.Context {
 	return proxmox.WithUserTicket(t.Context(), "session", proxmox.TicketAuthResult{UserID: "student@ad", Ticket: "test-ticket", CSRF: "test-csrf", IssuedAt: time.Now()})
 }
 
-func TestNativePoolCloneCheckpointsDatabase(t *testing.T) {
+func TestPoolCloneCheckpointsDatabase(t *testing.T) {
 	db := handlertest.NewTestDatabase(t, "../../../database/schema/schema.sql")
 	q := database.New(db)
 	ctx := podTestUserContext(t)
-	provider, err := q.CreatePrincipalProvider(ctx, database.CreatePrincipalProviderParams{ProviderType: database.PrincipalProviderTypeProxmox, Name: "Proxmox"})
-	if err != nil {
-		t.Fatal(err)
-	}
 	var owner uuid.UUID
-	if err := db.QueryRow(ctx, "INSERT INTO principals(provider_id,principal_type,external_id) VALUES ($1,'user','student@ad') RETURNING id", provider).Scan(&owner); err != nil {
+	if err := db.QueryRow(ctx, "INSERT INTO principals(principal_type,external_id) VALUES ('user','student@ad') RETURNING id").Scan(&owner); err != nil {
 		t.Fatal(err)
 	}
 
@@ -103,24 +98,22 @@ func TestNativePoolCloneCheckpointsDatabase(t *testing.T) {
 	}))
 	defer upstream.Close()
 	px := proxmox.NewHTTPTestClient(upstream)
-	native := nativeinventory.New(px, db)
-	inv := inventory.NewService(db, nil, nil)
-	inv.Native = native
-	authz := authorization.NewService(db, nil)
-	authz.Native = native
-	templateID := nativeinventory.ResourceID("/vms/100")
-	h := PodsHandler{DB: db, PX: px, Service: inv, Authz: authz, Importer: proxmoxsync.NewInventoryImporter(db, px), RouterTemplateItemID: templateID, Allocator: vmidalloc.New(px, q)}
+	resources := proxmoxinventory.New(px, db)
+	inv := inventory.NewService(db, nil, resources)
+	authz := authorization.NewService(db, nil, resources, nil)
+	templateID := proxmoxinventory.ResourceID("/vms/100")
+	h := PodsHandler{DB: db, PX: px, Service: inv, Authz: authz, RouterTemplateItemID: templateID, Allocator: vmidalloc.New(px, q)}
 	opCtx, reqErr := h.beginPodOperation(ctx, "Clone", "test-pool-owner", nil)
 	if reqErr != nil {
 		t.Fatal(reqErr)
 	}
 	operation = podOperationID(opCtx)
-	target, reqErr := h.createOperationPool(opCtx, nativeinventory.ResourceID("/pool/Labs"), "Student")
+	target, reqErr := h.createOperationPool(opCtx, proxmoxinventory.ResourceID("/pool/Labs"), "Student")
 	if reqErr != nil {
 		t.Fatal(reqErr)
 	}
 	placement, err := inv.ResolveFolderPlacement(ctx, target)
-	if err != nil || placement.PoolID != pool || placement.FolderID != nativeinventory.ResourceID("/pool/"+pool) {
+	if err != nil || placement.PoolID != pool || placement.FolderID != proxmoxinventory.ResourceID("/pool/"+pool) {
 		t.Fatalf("placement = %+v, %v", placement, err)
 	}
 	batch, err := h.Allocator.NewBatch(ctx, vmidalloc.Range{Min: vmid, Max: vmid}, 1)
@@ -143,9 +136,22 @@ func TestNativePoolCloneCheckpointsDatabase(t *testing.T) {
 	if err != nil || len(journal) != 1 || journal[0].InventoryItemID == nil || *journal[0].InventoryItemID != results[0].clone.InventoryItemID || journal[0].SourceItemID != templateID {
 		t.Fatalf("clone journal = %+v, %v", journal, err)
 	}
-	native.Invalidate()
-	item, err := native.Resolve(ctx, results[0].clone.InventoryItemID)
+	resources.Invalidate()
+	item, err := resources.Resolve(ctx, results[0].clone.InventoryItemID)
 	if err != nil || item.ParentID == nil || *item.ParentID != target || item.PoolID != pool {
 		t.Fatalf("clone folder = %+v, %v", item, err)
+	}
+
+	external := uuid.New()
+	err = q.EnsureGuestReference(ctx, database.EnsureGuestReferenceParams{
+		ID: external, PoolPath: pool, Name: "external", Owned: false,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := inv.BuildFolderDeletionPlan(ctx, target)
+	if err != nil || len(plan.ProxmoxVMs) != 1 || plan.ProxmoxVMs[0].InventoryItemID != item.ID ||
+		len(plan.ProxmoxPools) != 1 || plan.ProxmoxPools[0] != pool {
+		t.Fatalf("cleanup included an unrelated resource or lost the cloned guest: %+v, %v", plan, err)
 	}
 }

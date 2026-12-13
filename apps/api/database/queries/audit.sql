@@ -46,7 +46,7 @@ WITH action_event_display AS (
         ae.created_at,
         COALESCE(actor.name, actor.external_id, '') AS actor_username,
         COALESCE(ii.name, NULLIF(target_tomb.snapshot->>'name', ''), '') AS inventory_item_name,
-        COALESCE(ii.parent_id, NULLIF(target_tomb.snapshot->>'parent_id', '')::UUID) AS inventory_item_parent_id,
+        COALESCE(parent.id::text, target_tomb.snapshot->>'parent_id', '')::text AS inventory_item_parent_id,
         COALESCE(parent.name, NULLIF(target_tomb.snapshot->>'parent_name', ''), '') AS inventory_item_parent_name,
         COALESCE(NULLIF(get_inventory_item_path(ii.id), ''), NULLIF(target_tomb.snapshot->>'path', ''), '')::TEXT AS inventory_item_path,
         COALESCE(pv.node, NULLIF(target_tomb.snapshot->>'node', ''), '') AS inventory_vm_node,
@@ -63,11 +63,12 @@ WITH action_event_display AS (
     FROM action_events ae
     LEFT JOIN principals actor
       ON actor.id = ae.actor_principal_id
-    LEFT JOIN inventory_items ii
+    LEFT JOIN resource_references ii
       ON ii.id = ae.inventory_item_id
-    LEFT JOIN inventory_items parent
-      ON parent.id = ii.parent_id
-    LEFT JOIN proxmox_vms pv
+    LEFT JOIN resource_references parent
+      ON parent.kind = 'folder' AND parent.id <> ii.id AND parent.pool_path =
+         CASE WHEN ii.kind = 'vm' THEN ii.pool_path ELSE regexp_replace(ii.pool_path, '(^|/)[^/]+$', '') END
+    LEFT JOIN guest_identities pv
       ON pv.inventory_item_id = ae.inventory_item_id
     LEFT JOIN published_pods pp
       ON pp.id = ae.pod_id
@@ -131,7 +132,7 @@ WITH action_event_display AS (
         ae.created_at,
         COALESCE(actor.name, actor.external_id, '') AS actor_username,
         COALESCE(ii.name, NULLIF(target_tomb.snapshot->>'name', ''), '') AS inventory_item_name,
-        COALESCE(ii.parent_id, NULLIF(target_tomb.snapshot->>'parent_id', '')::UUID) AS inventory_item_parent_id,
+        COALESCE(parent.id::text, target_tomb.snapshot->>'parent_id', '')::text AS inventory_item_parent_id,
         COALESCE(parent.name, NULLIF(target_tomb.snapshot->>'parent_name', ''), '') AS inventory_item_parent_name,
         COALESCE(NULLIF(get_inventory_item_path(ii.id), ''), NULLIF(target_tomb.snapshot->>'path', ''), '')::TEXT AS inventory_item_path,
         COALESCE(pv.node, NULLIF(target_tomb.snapshot->>'node', ''), '') AS inventory_vm_node,
@@ -148,11 +149,12 @@ WITH action_event_display AS (
     FROM action_events ae
     LEFT JOIN principals actor
       ON actor.id = ae.actor_principal_id
-    LEFT JOIN inventory_items ii
+    LEFT JOIN resource_references ii
       ON ii.id = ae.inventory_item_id
-    LEFT JOIN inventory_items parent
-      ON parent.id = ii.parent_id
-    LEFT JOIN proxmox_vms pv
+    LEFT JOIN resource_references parent
+      ON parent.kind = 'folder' AND parent.id <> ii.id AND parent.pool_path =
+         CASE WHEN ii.kind = 'vm' THEN ii.pool_path ELSE regexp_replace(ii.pool_path, '(^|/)[^/]+$', '') END
+    LEFT JOIN guest_identities pv
       ON pv.inventory_item_id = ae.inventory_item_id
     LEFT JOIN published_pods pp
       ON pp.id = ae.pod_id

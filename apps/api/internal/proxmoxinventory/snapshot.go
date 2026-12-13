@@ -1,4 +1,4 @@
-package nativeinventory
+package proxmoxinventory
 
 import (
 	"path"
@@ -14,16 +14,12 @@ func ResourceID(path string) uuid.UUID {
 	return uuid.NewSHA1(uuid.NameSpaceURL, []byte("kamino:proxmox:"+path))
 }
 
-func build(pools []proxmox.Pool, guests []proxmox.VM, permissions map[string]map[string]int, folders []database.ListNativeFolderReferencesRow, refs []database.ListNativeGuestReferencesRow) *Snapshot {
-	anchors := map[string]database.ListNativeFolderReferencesRow{}
+func build(pools []proxmox.Pool, guests []proxmox.VM, permissions map[string]map[string]int, folders []database.ListPoolReferencesRow, refs []database.ListGuestReferencesRow) *Snapshot {
+	anchors := map[string]database.ListPoolReferencesRow{}
 	for _, f := range folders {
-		p := ""
-		if f.ProxmoxPoolID != nil {
-			p = *f.ProxmoxPoolID
-		}
-		anchors[p] = f
+		anchors[f.PoolPath] = f
 	}
-	guestRefs := map[int]database.ListNativeGuestReferencesRow{}
+	guestRefs := map[int]database.ListGuestReferencesRow{}
 	for _, r := range refs {
 		if _, ok := guestRefs[int(r.Vmid)]; !ok {
 			guestRefs[int(r.Vmid)] = r
@@ -37,11 +33,10 @@ func build(pools []proxmox.Pool, guests []proxmox.VM, permissions map[string]map
 		if id != "" {
 			aclPath = "/pool/" + id
 		}
-		r := database.GetInventoryItemWithPermissionsRow{
-			ID:                 ResourceID(aclPath),
-			Kind:               database.InventoryItemKindFolder,
-			Name:               name,
-			InheritPermissions: true,
+		r := Row{
+			ID:   ResourceID(aclPath),
+			Kind: database.InventoryItemKindFolder,
+			Name: name,
 		}
 		if f, ok := anchors[id]; ok {
 			r.ID = f.ID
@@ -73,12 +68,12 @@ func build(pools []proxmox.Pool, guests []proxmox.VM, permissions map[string]map
 		}
 		poolIDs[id] = r.ID
 		add(Item{
-			GetInventoryItemWithPermissionsRow: r,
-			Path:                               aclPath,
-			PoolID:                             id,
-			GlobalVMAllocate:                   summaryPrivileges(permissions, "/vms")["VM.Allocate"] != 0,
-			RootPoolAllocate:                   id == "" && summaryPrivileges(permissions, "/pool")["Pool.Allocate"] != 0,
-			Privileges:                         summaryPrivileges(permissions, aclPath),
+			Row:              r,
+			Path:             aclPath,
+			PoolID:           id,
+			GlobalVMAllocate: summaryPrivileges(permissions, "/vms")["VM.Allocate"] != 0,
+			RootPoolAllocate: id == "" && summaryPrivileges(permissions, "/pool")["Pool.Allocate"] != 0,
+			Privileges:       summaryPrivileges(permissions, aclPath),
 		})
 	}
 	addPool("", "Proxmox", "")
@@ -106,35 +101,31 @@ func build(pools []proxmox.Pool, guests []proxmox.VM, permissions map[string]map
 		if ref.InventoryItemID != uuid.Nil {
 			id = ref.InventoryItemID
 		}
-		row := database.GetInventoryItemWithPermissionsRow{
-			ID:                 id,
-			Kind:               database.InventoryItemKindVm,
-			ParentID:           &p,
-			Name:               v.Name,
-			InheritPermissions: true,
-			Node:               &v.Node,
-			Vmid:               new(int32(v.VMID)),
-			GuestType:          &v.Type,
-			IsTemplate:         new(v.IsTemplate()),
-			CpuCount:           new(int32(v.MaxCPU)),
-			MemoryMb:           new(int32(v.MaxMem >> 20)),
-			DiskGb:             new(float64(v.MaxDisk) / (1 << 30)),
-			ObservationStatus:  new("present"),
+		row := Row{
+			ID:         id,
+			Kind:       database.InventoryItemKindVm,
+			ParentID:   &p,
+			Name:       v.Name,
+			Node:       &v.Node,
+			Vmid:       new(int32(v.VMID)),
+			GuestType:  &v.Type,
+			IsTemplate: new(v.IsTemplate()),
+			CpuCount:   new(int32(v.MaxCPU)),
+			MemoryMb:   new(int32(v.MaxMem >> 20)),
+			DiskGb:     new(float64(v.MaxDisk) / (1 << 30)),
 		}
 		if row.Name == "" {
 			row.Name = strconv.Itoa(v.VMID)
 		}
-		if _, ok := poolIDs[v.Pool]; ok && v.Pool != "" {
-			row.ObservedPoolID = &v.Pool
-		}
 		add(Item{
-			GetInventoryItemWithPermissionsRow: row,
-			Path:                               vmPath,
-			PoolID:                             v.Pool,
-			Guest:                              &v,
-			ReferenceStatus:                    ref.ObservationStatus,
-			UpstreamUUID:                       ref.UpstreamUuid,
-			Privileges:                         summaryPrivileges(permissions, vmPath),
+			Row:             row,
+			Path:            vmPath,
+			PoolID:          v.Pool,
+			Guest:           &v,
+			UpstreamUUID:    ref.UpstreamUuid,
+			PinnedGuestType: ref.GuestType,
+			PinnedPool:      ref.PoolPath,
+			Privileges:      summaryPrivileges(permissions, vmPath),
 		})
 	}
 	return out

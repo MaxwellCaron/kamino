@@ -5,8 +5,8 @@ import (
 	"errors"
 
 	"github.com/MaxwellCaron/kamino/database"
-	"github.com/MaxwellCaron/kamino/internal/nativeinventory"
 	"github.com/MaxwellCaron/kamino/internal/principals"
+	"github.com/MaxwellCaron/kamino/internal/proxmoxinventory"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -23,8 +23,8 @@ type dbtx interface {
 }
 
 type Service struct {
-	RealmMembership             func(context.Context, uuid.UUID) (principals.Membership, error)
-	Native                      *nativeinventory.Service
+	realmMembership             func(context.Context, uuid.UUID) (principals.Membership, error)
+	Resources                   *proxmoxinventory.Service
 	db                          dbtx
 	protectedManagementGroupIDs map[uuid.UUID]struct{}
 }
@@ -44,12 +44,7 @@ type VMItemAccess struct {
 	Record  VMRecord
 }
 
-func hasVMFlag(value any) bool {
-	hasVM, ok := value.(bool)
-	return ok && hasVM
-}
-
-func NewService(db dbtx, protectedManagementGroupIDs []uuid.UUID) *Service {
+func NewService(db dbtx, protectedManagementGroupIDs []uuid.UUID, resources *proxmoxinventory.Service, membership func(context.Context, uuid.UUID) (principals.Membership, error)) *Service {
 	protectedIDs := make(map[uuid.UUID]struct{}, len(protectedManagementGroupIDs))
 	for _, principalID := range protectedManagementGroupIDs {
 		if principalID == uuid.Nil {
@@ -59,7 +54,7 @@ func NewService(db dbtx, protectedManagementGroupIDs []uuid.UUID) *Service {
 	}
 
 	return &Service{
-		db:                          db,
+		db: db, Resources: resources, realmMembership: membership,
 		protectedManagementGroupIDs: protectedIDs,
 	}
 }
@@ -69,36 +64,11 @@ func (s *Service) EffectivePermissions(
 	principalID uuid.UUID,
 	itemID uuid.UUID,
 ) (EffectivePermissions, error) {
-	if s.Native != nil {
-		item, err := s.Native.AuthorizedItem(ctx, itemID)
-		if err != nil {
-			return EffectivePermissions{}, err
-		}
-		return EffectivePermissions{AllowedMask: NativeMask(item)}, nil
-	}
-
-	isAdmin, err := s.HasProtectedAccess(ctx, principalID)
+	item, err := s.Resources.AuthorizedItem(ctx, itemID)
 	if err != nil {
 		return EffectivePermissions{}, err
 	}
-	if isAdmin {
-		_, err := database.New(s.db).GetInventoryItemByID(ctx, itemID)
-		if err != nil {
-			return EffectivePermissions{}, err
-		}
-
-		return EffectivePermissions{AllowedMask: FullAccessMask}, nil
-	}
-
-	row, err := database.New(s.db).GetInventoryItemWithPermissions(ctx, database.GetInventoryItemWithPermissionsParams{
-		PrincipalID:     principalID,
-		InventoryItemID: itemID,
-	})
-	if err != nil {
-		return EffectivePermissions{}, err
-	}
-
-	return EffectivePermissions{AllowedMask: Mask(row.AllowedMask), DeniedMask: Mask(row.DeniedMask)}, nil
+	return EffectivePermissions{AllowedMask: ActionMask(item)}, nil
 }
 
 func (s *Service) Has(
@@ -107,28 +77,8 @@ func (s *Service) Has(
 	itemID uuid.UUID,
 	required Mask,
 ) (bool, error) {
-	if s.Native != nil {
-		effective, err := s.EffectivePermissions(ctx, principalID, itemID)
-		return effective.Has(required), err
-	}
-	isAdmin, err := s.HasProtectedAccess(ctx, principalID)
-	if err != nil {
-		return false, err
-	}
-	if isAdmin {
-		return true, nil
-	}
-
-	allowed, err := database.New(s.db).HasInventoryPermission(ctx, database.HasInventoryPermissionParams{
-		PrincipalID:     principalID,
-		InventoryItemID: itemID,
-		RequiredMask:    int64(required),
-	})
-	if err != nil {
-		return false, err
-	}
-
-	return allowed, nil
+	effective, err := s.EffectivePermissions(ctx, principalID, itemID)
+	return effective.Has(required), err
 }
 
 func (s *Service) Require(
@@ -157,41 +107,22 @@ func (s *Service) HasAny(
 	principalID uuid.UUID,
 	required Mask,
 ) (bool, error) {
-	if s.Native != nil {
-		snap, err := s.Native.List(ctx)
-		if err != nil {
-			return false, err
-		}
-		for _, i := range snap.Items {
-			if i.Kind == database.InventoryItemKindFolder && NativeMask(i).Has(required) {
-				item, err := s.Native.AuthorizedItem(ctx, i.ID)
-				if err != nil {
-					return false, err
-				}
-				if NativeMask(item).Has(required) {
-					return true, nil
-				}
+	snap, err := s.Resources.List(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, i := range snap.Items {
+		if i.Kind == database.InventoryItemKindFolder && ActionMask(i).Has(required) {
+			item, err := s.Resources.AuthorizedItem(ctx, i.ID)
+			if err != nil {
+				return false, err
+			}
+			if ActionMask(item).Has(required) {
+				return true, nil
 			}
 		}
-		return false, nil
 	}
-	isAdmin, err := s.HasProtectedAccess(ctx, principalID)
-	if err != nil {
-		return false, err
-	}
-	if isAdmin {
-		return true, nil
-	}
-
-	allowed, err := database.New(s.db).HasAnyInventoryPermission(ctx, database.HasAnyInventoryPermissionParams{
-		PrincipalID:  principalID,
-		RequiredMask: int64(required),
-	})
-	if err != nil {
-		return false, err
-	}
-
-	return allowed, nil
+	return false, nil
 }
 
 // RequireAny enforces HasAny and returns ErrForbidden when the principal

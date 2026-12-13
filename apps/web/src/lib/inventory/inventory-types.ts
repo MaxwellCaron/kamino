@@ -4,9 +4,6 @@ export type ApiTreeNodeVM = {
   node: string
   vmid: number
   guest_type: "qemu" | "lxc"
-  observation_status?: "present" | "missing" | "conflict"
-  last_seen_at?: string
-  observed_pool_id?: string
   is_template: boolean
   notes?: string | null
   cpu_count?: number
@@ -51,7 +48,6 @@ export type ApiInventoryItem = {
   kind: "folder" | "vm"
   name: string
   description?: string | null
-  inherit_permissions: boolean
   direct_vm_limit?: number | null
   effective_vm_limit?: number | null
   vm_count?: number | null

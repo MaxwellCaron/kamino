@@ -3,7 +3,6 @@ package authorization
 import (
 	"context"
 	"errors"
-	"strings"
 
 	"github.com/MaxwellCaron/kamino/database"
 	"github.com/google/uuid"
@@ -147,26 +146,6 @@ func (s *Service) requireGroupPrincipal(ctx context.Context, principalID uuid.UU
 	}
 
 	return nil
-}
-
-func normalizeGroupNames(values []string) []string {
-	normalized := make([]string, 0, len(values))
-	for _, value := range values {
-		trimmed := strings.TrimSpace(value)
-		if trimmed == "" {
-			continue
-		}
-		normalized = append(normalized, trimmed)
-	}
-
-	return normalized
-}
-
-func deref(value *string) string {
-	if value == nil {
-		return ""
-	}
-	return *value
 }
 
 func IsForbidden(err error) bool {

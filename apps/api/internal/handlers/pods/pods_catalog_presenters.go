@@ -7,22 +7,31 @@ import (
 	"github.com/MaxwellCaron/kamino/database"
 	"github.com/MaxwellCaron/kamino/internal/handlers/httpx"
 	"github.com/MaxwellCaron/kamino/internal/principals"
+	"github.com/MaxwellCaron/kamino/internal/proxmoxinventory"
 	"github.com/google/uuid"
 )
 
-func publishedVMFromRow(row database.ListPublishedPodVMsByPodIDsRow) publishedPodVMResponse {
-	return publishedPodVMResponse{
-		ID:         row.SourceInventoryItemID,
-		Name:       row.Name,
-		CPUCount:   row.CpuCount,
-		MemoryGB:   memoryMBToGB(&row.MemoryMb),
-		StorageGB:  diskGBToInt(&row.DiskGb),
+func publishedVMFromRow(row database.ListPublishedPodVMsByPodIDsRow, template proxmoxinventory.Item) publishedPodVMResponse {
+	vm := publishedPodVMResponse{
+		ID:   row.SourceInventoryItemID,
+		Name: row.Name,
+
 		IsRouter:   row.IsRouter,
 		SegmentKey: row.SegmentKey,
 		HostOctet:  row.HostOctet,
 
 		RoleID: row.RoleID,
 	}
+	if template.Guest != nil && template.Guest.IsTemplate() {
+		vm.CPUCount = template.CpuCount
+		if template.MemoryMb != nil && *template.MemoryMb > 0 {
+			vm.MemoryGB = new(memoryMBToGB(template.MemoryMb))
+		}
+		if template.DiskGb != nil && *template.DiskGb > 0 {
+			vm.StorageGB = new(diskGBToInt(template.DiskGb))
+		}
+	}
+	return vm
 }
 
 func publishedQuestionFromRow(row database.ListPublishedPodQuestionsByTaskIDsRow) publishedPodQuestionResponse {

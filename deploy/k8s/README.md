@@ -97,8 +97,7 @@ Hard rules:
 
 ### Initialize PostgreSQL
 
-The repository currently contains an initial schema, not a repeatable migration
-system. Create a database named `kamino`, then apply the schema exactly once
+For a fresh installation, create a database named `kamino` and apply the schema once
 before starting the API:
 
 ```bash
@@ -106,8 +105,7 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
   -f apps/api/database/schema/schema.sql
 ```
 
-Do not run the full schema as an Argo CD sync hook; statements such as enum and
-table creation are intentionally not repeatable.
+For an existing installation, stop the API and apply the migrations documented in the [database upgrade instructions](../../README.md#existing-installations).
 
 ### Create cluster-only secrets
 
@@ -131,7 +129,7 @@ kubectl -n kamino create secret generic kamino-secrets \
 `deploy/k8s/kamino-secrets.env` is ignored by Git. Keep it local to the
 installation and do not force-add it.
 
-Kamino signs users in through the Proxmox ticket API. Configure native and AD realms in Proxmox. Set `PROXMOX_AUTH_REALM` for bare usernames and `PRINCIPAL_BOOTSTRAP_ADMIN_GROUP` to the Proxmox group that administers Kamino settings. When using WebAuthn, configure the relying party and origin in Proxmox to match the Kamino login site.
+Kamino signs users in through the Proxmox ticket API. Configure local and AD realms in Proxmox. Set `PROXMOX_AUTH_REALM` for bare usernames and `PRINCIPAL_BOOTSTRAP_ADMIN_GROUP` to the Proxmox group that administers Kamino settings. When using WebAuthn, configure the relying party and origin in Proxmox to match the Kamino login site.
 
 The Gateway references the certificate through Istio SDS (`credentialName`),
 which requires the Secret to live in the same namespace as the ingress
@@ -164,7 +162,7 @@ kubectl apply -f deploy/argocd/kamino-application.yaml
 ```
 
 The application creates resources in the `kamino` namespace. The API uses one
-replica with a `Recreate` rollout because startup reconciliation and VNC session
+replica with a `Recreate` rollout because pod operation recovery and VNC session
 handoffs are process-local. The web tier uses two replicas with `Recreate`
 updates so a page shell and its content-hashed assets cannot come from different
 releases. Istio also retries a missing hashed asset once against another web pod

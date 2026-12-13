@@ -6,6 +6,8 @@ export type PersonalPodStatus = {
   can_create: boolean
   personal_pod: {
     id: string
+    folder_available: boolean
+    router_available: boolean
     folder_id: string
     network: {
       number: number

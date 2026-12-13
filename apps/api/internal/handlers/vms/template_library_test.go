@@ -7,15 +7,15 @@ import (
 	"github.com/MaxwellCaron/kamino/database"
 	"github.com/MaxwellCaron/kamino/internal/authorization"
 	"github.com/MaxwellCaron/kamino/internal/inventoryops"
-
+	"github.com/MaxwellCaron/kamino/internal/proxmoxinventory"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
 
 type fakeTemplateLibraryReader struct {
 	fallbackFolderID uuid.UUID
-	items            map[uuid.UUID]database.GetInventoryItemByIDRow
-	rows             []database.GetAllInventoryItemsRow
+	items            map[uuid.UUID]proxmoxinventory.Row
+	rows             []proxmoxinventory.Row
 }
 
 func TestLoadTemplateLibraryOptionsUsesOnlyDirectTemplateChildren(t *testing.T) {
@@ -30,10 +30,10 @@ func TestLoadTemplateLibraryOptionsUsesOnlyDirectTemplateChildren(t *testing.T) 
 	isVM := false
 
 	reader := &fakeTemplateLibraryReader{
-		items: map[uuid.UUID]database.GetInventoryItemByIDRow{
+		items: map[uuid.UUID]proxmoxinventory.Row{
 			folderID: {ID: folderID, Kind: database.InventoryItemKindFolder},
 		},
-		rows: []database.GetAllInventoryItemsRow{
+		rows: []proxmoxinventory.Row{
 			{
 				ID:         directTemplateID,
 				ParentID:   &folderID,
@@ -73,7 +73,7 @@ func TestLoadTemplateLibraryOptionsUsesOnlyDirectTemplateChildren(t *testing.T) 
 	}
 }
 
-func TestTemplateCloneRequiresNativeClonePrivilege(t *testing.T) {
+func TestTemplateCloneRequiresClonePrivilege(t *testing.T) {
 	_, e := resolveVMCloneSource(context.Background(), &fakeVMAuthz{requireErr: authorization.ErrForbidden}, &fakeVMProxmox{}, uuid.New(), uuid.New())
 	if e == nil || e.Status != 403 {
 		t.Fatalf("expected clone permission denial: %+v", e)
@@ -90,16 +90,16 @@ func (f *fakeTemplateLibraryReader) FindFolderPath(
 func (f *fakeTemplateLibraryReader) GetInventoryItemByID(
 	_ context.Context,
 	id uuid.UUID,
-) (database.GetInventoryItemByIDRow, error) {
+) (proxmoxinventory.Row, error) {
 	item, found := f.items[id]
 	if !found {
-		return database.GetInventoryItemByIDRow{}, pgx.ErrNoRows
+		return proxmoxinventory.Row{}, pgx.ErrNoRows
 	}
 	return item, nil
 }
 
 func (f *fakeTemplateLibraryReader) GetAllInventoryItems(
 	context.Context,
-) ([]database.GetAllInventoryItemsRow, error) {
+) ([]proxmoxinventory.Row, error) {
 	return f.rows, nil
 }

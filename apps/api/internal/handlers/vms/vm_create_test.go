@@ -16,22 +16,24 @@ import (
 	"github.com/MaxwellCaron/kamino/internal/handlertest"
 	"github.com/MaxwellCaron/kamino/internal/podnetwork"
 	"github.com/MaxwellCaron/kamino/internal/proxmox"
+	"github.com/MaxwellCaron/kamino/internal/proxmoxinventory"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 )
 
 type fakePodNetworkScopeReader struct {
-	row database.GetPodNetworkScopeForInventoryItemRow
+	routerNode *string
+	row        database.GetPodNetworkScopeForPoolRow
 }
 
 func strPtr(value string) *string {
 	return &value
 }
 
-func personalScopeRow(networkNumber int32) database.GetPodNetworkScopeForInventoryItemRow {
+func personalScopeRow(networkNumber int32) database.GetPodNetworkScopeForPoolRow {
 	lan := "personal"
 	bridge, subnet := "personalwan", "172.25.0.0/16"
-	return database.GetPodNetworkScopeForInventoryItemRow{
+	return database.GetPodNetworkScopeForPoolRow{
 		Kind:              database.PodNetworkAllocationKindPersonalPod,
 		FolderID:          uuid.New(),
 		NetworkNumber:     networkNumber,
@@ -233,7 +235,7 @@ func TestVMCreateCreateVM_ScopedRejectsDisallowedBridgeBeforeAnyProxmoxCall(t *t
 	principalID := uuid.New()
 	targetFolderID := uuid.New()
 	authz := &fakeVMCreateAuthz{hasAny: true, fakeVMAuthz: fakeVMAuthz{isManager: false}}
-	reader := &fakePodNetworkScopeReader{row: database.GetPodNetworkScopeForInventoryItemRow{
+	reader := &fakePodNetworkScopeReader{row: database.GetPodNetworkScopeForPoolRow{
 		Kind:          database.PodNetworkAllocationKindPersonalPod,
 		FolderID:      targetFolderID,
 		NetworkNumber: 42,
@@ -268,7 +270,7 @@ func TestVMCreateCreateVM_ScopedRejectsZeroNetworkInterfaces(t *testing.T) {
 	principalID := uuid.New()
 	targetFolderID := uuid.New()
 	authz := &fakeVMCreateAuthz{hasAny: true, fakeVMAuthz: fakeVMAuthz{isManager: false}}
-	reader := &fakePodNetworkScopeReader{row: database.GetPodNetworkScopeForInventoryItemRow{
+	reader := &fakePodNetworkScopeReader{row: database.GetPodNetworkScopeForPoolRow{
 		Kind:          database.PodNetworkAllocationKindPersonalPod,
 		FolderID:      targetFolderID,
 		NetworkNumber: 42,
@@ -304,7 +306,7 @@ func TestVMCreateCreateVM_ScopedAppliesToManagersToo(t *testing.T) {
 	targetFolderID := uuid.New()
 	// Unlike the later hardware-edit override path, creation-time scope rejects even a manager's unrelated bridge.
 	authz := &fakeVMCreateAuthz{fakeVMAuthz: fakeVMAuthz{isManager: true}}
-	reader := &fakePodNetworkScopeReader{row: database.GetPodNetworkScopeForInventoryItemRow{
+	reader := &fakePodNetworkScopeReader{row: database.GetPodNetworkScopeForPoolRow{
 		Kind:          database.PodNetworkAllocationKindPersonalPod,
 		FolderID:      targetFolderID,
 		NetworkNumber: 42,
@@ -336,11 +338,11 @@ func TestVMCreateGetBridges_NonManagerScopedForAllPodKinds(t *testing.T) {
 
 	tests := []struct {
 		name string
-		row  database.GetPodNetworkScopeForInventoryItemRow
+		row  database.GetPodNetworkScopeForPoolRow
 	}{
 		{
 			name: "personal pod",
-			row: database.GetPodNetworkScopeForInventoryItemRow{
+			row: database.GetPodNetworkScopeForPoolRow{
 				Kind:          database.PodNetworkAllocationKindPersonalPod,
 				FolderID:      uuid.New(),
 				NetworkNumber: 42,
@@ -348,7 +350,7 @@ func TestVMCreateGetBridges_NonManagerScopedForAllPodKinds(t *testing.T) {
 		},
 		{
 			name: "development pod",
-			row: database.GetPodNetworkScopeForInventoryItemRow{
+			row: database.GetPodNetworkScopeForPoolRow{
 				Kind:              database.PodNetworkAllocationKindDevPod,
 				FolderID:          uuid.New(),
 				NetworkNumber:     17,
@@ -357,7 +359,7 @@ func TestVMCreateGetBridges_NonManagerScopedForAllPodKinds(t *testing.T) {
 		},
 		{
 			name: "published clone pod",
-			row: database.GetPodNetworkScopeForInventoryItemRow{
+			row: database.GetPodNetworkScopeForPoolRow{
 				Kind:              database.PodNetworkAllocationKindPublishedClone,
 				FolderID:          uuid.New(),
 				NetworkNumber:     5,
@@ -623,13 +625,12 @@ func TestVMCreateGetCreateOptions_DevPodLANAndDMZScope(t *testing.T) {
 	scopeItemID := uuid.New()
 	authz := &fakeVMCreateAuthz{hasAny: true, fakeVMAuthz: fakeVMAuthz{isManager: false}}
 	routerNode := "pve-router"
-	reader := &fakePodNetworkScopeReader{row: database.GetPodNetworkScopeForInventoryItemRow{
+	reader := &fakePodNetworkScopeReader{row: database.GetPodNetworkScopeForPoolRow{
 		Kind:              database.PodNetworkAllocationKindDevPod,
 		FolderID:          uuid.New(),
 		NetworkNumber:     199,
 		NetworkProfileKey: strPtr(podnetwork.ProfileLANDMZRouterV1),
-		RouterNode:        &routerNode,
-	}}
+	}, routerNode: &routerNode}
 	px := &fakeVMCreateProxmox{
 		nodes: []proxmox.Node{{Node: "pve1"}},
 		getCreateStorages: func(_ context.Context, _ string) ([]proxmox.Storage, []proxmox.Storage, error) {
@@ -726,7 +727,7 @@ func TestVMCreateGetCreateOptions_ManagerReceivesSameNetworkScope(t *testing.T) 
 func (f *fakePodNetworkScopeReader) GetPodNetworkScopeForInventoryItem(
 	context.Context,
 	uuid.UUID,
-) (database.GetPodNetworkScopeForInventoryItemRow, error) {
+) (proxmoxinventory.PodNetworkScope, error) {
 	row := f.row
 	// Every allocation has a target and profile; fill unless a test set them.
 	if row.CloneTargetKey == "" {
@@ -740,7 +741,7 @@ func (f *fakePodNetworkScopeReader) GetPodNetworkScopeForInventoryItem(
 	if row.NetworkProfileKey == nil {
 		row.NetworkProfileKey = strPtr(podnetwork.ProfileLANRouterV1)
 	}
-	return row, nil
+	return proxmoxinventory.PodNetworkScope{GetPodNetworkScopeForPoolRow: row, RouterNode: f.routerNode}, nil
 }
 
 func (f *fakeVMCreateAuthz) HasAny(_ context.Context, _ uuid.UUID, _ authorization.Mask) (bool, error) {

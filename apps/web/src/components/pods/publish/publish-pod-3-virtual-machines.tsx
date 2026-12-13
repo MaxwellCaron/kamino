@@ -251,17 +251,26 @@ function PublishPodVirtualMachinesTable({
       {
         id: "cpu",
         header: "CPU",
-        cell: ({ row }) => `${row.original.vm.cpuCount} CPUs`,
+        cell: ({ row }) =>
+          row.original.vm.cpuCount == null
+            ? "Unavailable"
+            : `${row.original.vm.cpuCount} CPUs`,
       },
       {
         id: "memory",
         header: "Memory",
-        cell: ({ row }) => `${row.original.vm.memoryGb} GB`,
+        cell: ({ row }) =>
+          row.original.vm.memoryGb == null
+            ? "Unavailable"
+            : `${row.original.vm.memoryGb} GB`,
       },
       {
         id: "storage",
         header: "Storage",
-        cell: ({ row }) => `${row.original.vm.storageGb} GB`,
+        cell: ({ row }) =>
+          row.original.vm.storageGb == null
+            ? "Unavailable"
+            : `${row.original.vm.storageGb} GB`,
       },
       {
         id: "status",

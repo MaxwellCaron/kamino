@@ -37,7 +37,7 @@ func (h *InventoryHandler) aclTarget(c *gin.Context) (uuid.UUID, string, string,
 	if !ok {
 		return uuid.Nil, "", "", false
 	}
-	item, err := h.Native.Resolve(c.Request.Context(), id)
+	item, err := h.Resources.Resolve(c.Request.Context(), id)
 	if err != nil {
 		writeACLError(c, err)
 		return uuid.Nil, "", "", false
@@ -138,7 +138,7 @@ func (h *InventoryHandler) UpdateACL(c *gin.Context) {
 	}
 	ctx := c.Request.Context()
 	err := h.PX.EditAccess(ctx, path, edit)
-	h.Native.Invalidate()
+	h.Resources.Invalidate()
 	if err != nil {
 		h.Audit.RecordFailure(ctx, event, err.Error())
 		writeACLError(c, err)

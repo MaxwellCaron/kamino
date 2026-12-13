@@ -12,6 +12,7 @@ import (
 	"github.com/MaxwellCaron/kamino/internal/audit"
 	"github.com/MaxwellCaron/kamino/internal/authorization"
 	"github.com/MaxwellCaron/kamino/internal/handlertest"
+	"github.com/MaxwellCaron/kamino/internal/principals"
 	"github.com/MaxwellCaron/kamino/internal/proxmox"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -195,9 +196,6 @@ type sdnPermissionDB struct {
 }
 
 func (db *sdnPermissionDB) Query(_ context.Context, query string, args ...any) (pgx.Rows, error) {
-	if strings.Contains(query, "ListEffectivePrincipalIDs") {
-		return &sdnPermissionRows{available: true, subject: args[0].(uuid.UUID)}, nil
-	}
 	return &sdnPermissionRows{available: db.allowed}, nil
 }
 
@@ -210,7 +208,6 @@ type sdnAuditRow struct{}
 func (sdnAuditRow) Scan(...any) error { return nil }
 
 type sdnPermissionRows struct {
-	subject uuid.UUID
 	pgx.Rows
 	available bool
 }
@@ -221,10 +218,6 @@ func (r *sdnPermissionRows) Next() bool {
 	return available
 }
 func (r *sdnPermissionRows) Scan(dest ...any) error {
-	if r.subject != uuid.Nil {
-		*dest[0].(*uuid.UUID) = r.subject
-		return nil
-	}
 	*dest[0].(*string) = string(authorization.ManagementPermissionAdministrator)
 	return nil
 }
@@ -283,7 +276,10 @@ func TestUpdateVNetApplyStages(t *testing.T) {
 			}))
 			defer server.Close()
 			db := &sdnPermissionDB{allowed: !tc.forbidden}
-			handler := &SDNHandler{PX: proxmox.NewHTTPTestClient(server), Authz: authorization.NewService(db, nil), Audit: audit.NewService(db)}
+			membership := func(_ context.Context, id uuid.UUID) (principals.Membership, error) {
+				return principals.Membership{PrincipalIDs: []uuid.UUID{id}}, nil
+			}
+			handler := &SDNHandler{PX: proxmox.NewHTTPTestClient(server), Authz: authorization.NewService(db, nil, nil, membership), Audit: audit.NewService(db)}
 			router := handlertest.NewEngine(http.MethodPut, "/api/v1/sdn/vnets/:vnet", uuid.New(), handler.UpdateVNet)
 			response := handlertest.DoJSONRequest(router, http.MethodPut, "/api/v1/sdn/vnets/lab1"+tc.query, `{"zone":"zone1","tag":12}`)
 			handlertest.AssertStatus(t, response, tc.wantStatus)

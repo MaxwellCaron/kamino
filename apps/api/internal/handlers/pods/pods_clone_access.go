@@ -117,7 +117,7 @@ func (h *PodsHandler) resolveClonedPodPowerTargets(
 	cloneID uuid.UUID,
 	required authorization.Mask,
 ) ([]vmactions.Target, *httpx.RequestError) {
-	rows, err := q.ListClonedPodVMs(ctx, cloneID)
+	rows, err := q.ListClonedPodVMs(ctx, []uuid.UUID{cloneID})
 	if err != nil {
 		return nil, &httpx.RequestError{
 			Status:      http.StatusInternalServerError,
@@ -127,17 +127,23 @@ func (h *PodsHandler) resolveClonedPodPowerTargets(
 		}
 	}
 
+	snapshot, err := h.Authz.Resources.Current(ctx)
+	if err != nil {
+		return nil, &httpx.RequestError{Status: http.StatusBadGateway, UserMessage: "Cannot verify pod placement", Err: err}
+	}
 	targets := make([]vmactions.Target, 0, len(rows))
 	for _, row := range rows {
-		target, reqErr := vmaccess.ResolveVerifiedVMItemPermission(
-			ctx,
-			h.Authz,
-			h.PX,
-			principalID,
-			row.InventoryItemID,
-			required,
-			true,
-		)
+		item, found := cloneMember(snapshot, row)
+		if !found {
+			return nil, &httpx.RequestError{Status: http.StatusConflict, UserMessage: "A pod VM is unavailable or outside its assigned pool"}
+		}
+		if reqErr := vmaccess.CheckVMItemPermission(ctx, h.Authz, principalID, item.ID, required); reqErr != nil {
+			return nil, reqErr
+		}
+		target, reqErr := vmaccess.VerifyVMRecordIdentity(ctx, h.PX, authorization.VMRecord{
+			InventoryItemID: item.ID, Node: item.Guest.Node, Vmid: int32(item.Guest.VMID),
+			GuestType: item.Guest.Type, UpstreamUUID: item.UpstreamUUID,
+		})
 		if reqErr != nil {
 			return nil, reqErr
 		}

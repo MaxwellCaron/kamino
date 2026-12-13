@@ -19,6 +19,7 @@ export const POD_CLONE_POWER_ACTIONS_BY_STATUS = {
   stopped: ["start"],
   busy: [],
   needs_review: [],
+  unavailable: [],
   partial: ["start", "shutdown"],
 } as const satisfies Record<ClonedPodStatus, ReadonlyArray<PodClonePowerAction>>
 

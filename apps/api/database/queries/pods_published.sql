@@ -11,11 +11,11 @@ SELECT
     pp.publisher_principal_id,
     pp.network_profile_key,
     pp.clone_target_key,
-    pp.clone_count,
+    (SELECT count(*)::int FROM cloned_pods cp WHERE cp.pod_id = pp.id) AS clone_count,
     pp.created_at,
     pp.updated_at
 FROM published_pods pp
-JOIN inventory_items source_folder
+JOIN resource_references source_folder
   ON source_folder.id = pp.source_folder_id
 ORDER BY pp.created_at DESC, lower(pp.title) ASC, pp.title ASC;
 
@@ -32,23 +32,23 @@ SELECT
     pp.publisher_principal_id,
     pp.network_profile_key,
     pp.clone_target_key,
-    pp.clone_count,
+    (SELECT count(*)::int FROM cloned_pods cp WHERE cp.pod_id = pp.id) AS clone_count,
     pp.created_at,
     pp.updated_at
 FROM published_pods pp
-JOIN inventory_items source_folder
+JOIN resource_references source_folder
   ON source_folder.id = pp.source_folder_id
 WHERE pp.status = 'listed'
   AND (
       NOT EXISTS (
           SELECT 1
-          FROM published_pod_audience audience
-          WHERE audience.pod_id = pp.id
+          FROM published_pod_principals audience
+          WHERE audience.relation = 'audience' AND audience.pod_id = pp.id
       )
       OR EXISTS (
           SELECT 1
-          FROM published_pod_audience audience
-          WHERE audience.pod_id = pp.id
+          FROM published_pod_principals audience
+          WHERE audience.relation = 'audience' AND audience.pod_id = pp.id
             AND audience.principal_id = ANY(sqlc.arg(subject_ids)::uuid[])
       )
   )
@@ -67,11 +67,11 @@ SELECT
     pp.publisher_principal_id,
     pp.network_profile_key,
     pp.clone_target_key,
-    pp.clone_count,
+    (SELECT count(*)::int FROM cloned_pods cp WHERE cp.pod_id = pp.id) AS clone_count,
     pp.created_at,
     pp.updated_at
 FROM published_pods pp
-JOIN inventory_items source_folder
+JOIN resource_references source_folder
   ON source_folder.id = pp.source_folder_id
 WHERE pp.id = $1;
 
@@ -88,24 +88,24 @@ SELECT
     pp.publisher_principal_id,
     pp.network_profile_key,
     pp.clone_target_key,
-    pp.clone_count,
+    (SELECT count(*)::int FROM cloned_pods cp WHERE cp.pod_id = pp.id) AS clone_count,
     pp.created_at,
     pp.updated_at
 FROM published_pods pp
-JOIN inventory_items source_folder
+JOIN resource_references source_folder
   ON source_folder.id = pp.source_folder_id
 WHERE pp.slug = sqlc.arg(slug)
   AND pp.status = 'listed'
   AND (
       NOT EXISTS (
           SELECT 1
-          FROM published_pod_audience audience
-          WHERE audience.pod_id = pp.id
+          FROM published_pod_principals audience
+          WHERE audience.relation = 'audience' AND audience.pod_id = pp.id
       )
       OR EXISTS (
           SELECT 1
-          FROM published_pod_audience audience
-          WHERE audience.pod_id = pp.id
+          FROM published_pod_principals audience
+          WHERE audience.relation = 'audience' AND audience.pod_id = pp.id
             AND audience.principal_id = ANY(sqlc.arg(subject_ids)::uuid[])
       )
   );
@@ -141,7 +141,6 @@ RETURNING
     publisher_principal_id,
     network_profile_key,
     clone_target_key,
-    clone_count,
     created_at,
     updated_at;
 
@@ -166,7 +165,6 @@ RETURNING
     publisher_principal_id,
     network_profile_key,
     clone_target_key,
-    clone_count,
     created_at,
     updated_at;
 
@@ -176,9 +174,9 @@ SET status = $2
 WHERE id = $1;
 
 -- name: GetPublishedPodForDelete :one
-SELECT id, source_folder_id, clone_count, title
+SELECT id, source_folder_id, (SELECT count(*)::int FROM cloned_pods WHERE pod_id = published_pods.id) AS clone_count, title
 FROM published_pods
-WHERE id = $1
+WHERE published_pods.id = $1
 FOR UPDATE;
 
 -- name: DeletePublishedPod :execrows
@@ -191,12 +189,12 @@ WHERE pod_id = $1
   AND NOT (id = ANY(sqlc.arg(keep_ids)::UUID[]));
 
 -- name: DeletePublishedPodCreators :exec
-DELETE FROM published_pod_creators
-WHERE pod_id = $1;
+DELETE FROM published_pod_principals
+WHERE relation = 'creator' AND pod_id = $1;
 
 -- name: DeletePublishedPodAudience :exec
-DELETE FROM published_pod_audience
-WHERE pod_id = $1;
+DELETE FROM published_pod_principals
+WHERE relation = 'audience' AND pod_id = $1;
 
 -- name: DeletePublishedPodVMsExcept :exec
 DELETE FROM published_pod_vms
@@ -204,12 +202,12 @@ WHERE pod_id = $1
   AND NOT (id = ANY(sqlc.arg(keep_ids)::UUID[]));
 
 -- name: InsertPublishedPodCreator :exec
-INSERT INTO published_pod_creators (pod_id, principal_id, sort_order)
-VALUES ($1, $2, $3);
+INSERT INTO published_pod_principals (pod_id, principal_id, sort_order, relation)
+VALUES ($1, $2, $3, 'creator');
 
 -- name: InsertPublishedPodAudience :exec
-INSERT INTO published_pod_audience (pod_id, principal_id, sort_order)
-VALUES ($1, $2, $3);
+INSERT INTO published_pod_principals (pod_id, principal_id, sort_order, relation)
+VALUES ($1, $2, $3, 'audience');
 
 -- name: InsertPublishedPodVM :exec
 INSERT INTO published_pod_vms (
@@ -217,29 +215,23 @@ INSERT INTO published_pod_vms (
     pod_id,
     source_inventory_item_id,
     name,
-    cpu_count,
-    memory_mb,
-    disk_gb,
     role_id,
     is_router,
     segment_key,
     host_octet,
     sort_order
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12);
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9);
 
 -- name: UpdatePublishedPodVM :exec
 UPDATE published_pod_vms
 SET
     source_inventory_item_id = $3,
     name = $4,
-    cpu_count = $5,
-    memory_mb = $6,
-    disk_gb = $7,
-    role_id = $8,
-    is_router = $9,
-    segment_key = $10,
-    host_octet = $11,
-    sort_order = $12
+    role_id = $5,
+    is_router = $6,
+    segment_key = $7,
+    host_octet = $8,
+    sort_order = $9
 WHERE id = $1
   AND pod_id = $2;
 
@@ -312,10 +304,10 @@ SELECT
     p.full_name,
     p.description,
     creator.sort_order
-FROM published_pod_creators creator
+FROM published_pod_principals creator
 JOIN principals p
   ON p.id = creator.principal_id
-WHERE creator.pod_id = ANY(sqlc.arg(pod_ids)::UUID[])
+WHERE creator.relation = 'creator' AND creator.pod_id = ANY(sqlc.arg(pod_ids)::UUID[])
 ORDER BY creator.pod_id, creator.sort_order ASC;
 
 -- name: ListPublishedPodAudienceByPodIDs :many
@@ -328,10 +320,10 @@ SELECT
     p.full_name,
     p.description,
     audience.sort_order
-FROM published_pod_audience audience
+FROM published_pod_principals audience
 JOIN principals p
   ON p.id = audience.principal_id
-WHERE audience.pod_id = ANY(sqlc.arg(pod_ids)::UUID[])
+WHERE audience.relation = 'audience' AND audience.pod_id = ANY(sqlc.arg(pod_ids)::UUID[])
 ORDER BY audience.pod_id, audience.sort_order ASC;
 
 -- name: ListPublishedPodVMsByPodIDs :many
@@ -340,9 +332,6 @@ SELECT
     pod_id,
     source_inventory_item_id,
     name,
-    cpu_count,
-    memory_mb,
-    disk_gb,
     role_id,
     is_router,
     segment_key,

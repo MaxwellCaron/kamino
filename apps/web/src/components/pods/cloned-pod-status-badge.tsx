@@ -20,12 +20,19 @@ type ClonedPodStatusConfig = {
 const clonedPodStatuses = [
   "running",
   "partial",
+  "unavailable",
   "stopped",
   "busy",
   "needs_review",
 ] as const satisfies ReadonlyArray<ClonedPodStatus>
 
 const statusMap: Record<ClonedPodStatus, ClonedPodStatusConfig> = {
+  unavailable: {
+    status: "unavailable",
+    className: "bg-destructive/20 text-destructive",
+    description:
+      "One or more expected VMs could not be verified in this pod’s Proxmox pool.",
+  },
   busy: {
     status: "busy",
     className: "bg-muted text-muted-foreground",
@@ -56,6 +63,7 @@ const statusMap: Record<ClonedPodStatus, ClonedPodStatusConfig> = {
 }
 
 function formatClonedPodStatusLabel(status: ClonedPodStatus): string {
+  if (status === "unavailable") return "VM unavailable"
   if (status === "needs_review") return "Needs review"
   return status.charAt(0).toUpperCase() + status.slice(1)
 }

@@ -4,8 +4,8 @@ import (
 	"context"
 
 	"github.com/MaxwellCaron/kamino/database"
-	"github.com/MaxwellCaron/kamino/internal/nativeinventory"
 	"github.com/MaxwellCaron/kamino/internal/proxmox"
+	"github.com/MaxwellCaron/kamino/internal/proxmoxinventory"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -13,9 +13,9 @@ import (
 const RollbackSnapshotVM Mask = 1 << 17
 const MigrateVM Mask = 1 << 18
 
-// NativeMask translates Proxmox privileges into the existing action menu. Proxmox
+// ActionMask translates Proxmox privileges into the existing action menu. Proxmox
 // performs the definitive checks, including additional privileges on target storage and pools.
-func NativeMask(item nativeinventory.Item) Mask {
+func ActionMask(item proxmoxinventory.Item) Mask {
 	var mask Mask
 	if item.Kind == database.InventoryItemKindFolder {
 		for p := range item.Privileges {
@@ -82,23 +82,23 @@ func NativeMask(item nativeinventory.Item) Mask {
 	return mask
 }
 
-func (s *Service) nativeVMRecord(ctx context.Context, id uuid.UUID, pin bool) (VMRecord, error) {
-	i, err := s.Native.Resolve(ctx, id)
+func (s *Service) resolveVMRecord(ctx context.Context, id uuid.UUID, pin bool) (VMRecord, error) {
+	i, err := s.Resources.Resolve(ctx, id)
 	if err != nil {
 		return VMRecord{}, err
 	}
 	if i.Vmid == nil {
 		return VMRecord{}, pgx.ErrNoRows
 	}
-	uid := i.UpstreamUUID
-	if i.ReferenceStatus != "" && i.ReferenceStatus != "present" && proxmox.IsVMIDOnlyIdentity(int(*i.Vmid), uid) {
+	if i.PinnedGuestType != "" && i.PinnedGuestType != *i.GuestType {
 		return VMRecord{}, proxmox.ErrVMIdentityMismatch
 	}
+	uid := i.UpstreamUUID
+	if proxmox.IsVMIDOnlyIdentity(int(*i.Vmid), uid) {
+		return VMRecord{}, proxmox.ErrVMIdentityNotConfigured
+	}
 	if pin {
-		if proxmox.IsVMIDOnlyIdentity(int(*i.Vmid), uid) {
-			return VMRecord{}, proxmox.ErrVMIdentityNotConfigured
-		}
-		uid, err = s.Native.PinGuest(ctx, i, uuid.Nil)
+		uid, err = s.Resources.PinGuest(ctx, i, uuid.Nil)
 		if err != nil {
 			return VMRecord{}, err
 		}

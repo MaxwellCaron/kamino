@@ -121,7 +121,7 @@ func (h *InventoryHandler) RenameFolder(c *gin.Context) {
 	if req.Description != nil {
 		comment = *req.Description
 	}
-	if err := h.Native.UpdatePoolDescription(c.Request.Context(), id, comment); err != nil {
+	if err := h.Resources.UpdatePoolDescription(c.Request.Context(), id, comment); err != nil {
 		writeProviderError(c, err)
 		return
 	}
@@ -169,7 +169,7 @@ func (h *InventoryHandler) UpdateFolderVMLimit(c *gin.Context) {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "set quotas on a Proxmox pool"})
 		return
 	}
-	if err := h.Native.EnsureFolder(c.Request.Context(), id); err != nil {
+	if err := h.Resources.EnsureFolder(c.Request.Context(), id); err != nil {
 		writeProviderError(c, err)
 		return
 	}
@@ -222,7 +222,7 @@ func (h *InventoryHandler) DeleteFolder(c *gin.Context) {
 		return
 	}
 
-	pool, err := h.Native.Resolve(c.Request.Context(), id)
+	pool, err := h.Resources.Resolve(c.Request.Context(), id)
 	if err != nil {
 		writeProviderError(c, err)
 		return
@@ -235,7 +235,7 @@ func (h *InventoryHandler) DeleteFolder(c *gin.Context) {
 		inventoryview.WriteInventoryError(c, err)
 		return
 	}
-	if err := h.Native.DeletePool(c.Request.Context(), pool); err != nil {
+	if err := h.Resources.DeletePool(c.Request.Context(), pool); err != nil {
 		writeProviderError(c, err)
 		return
 	}

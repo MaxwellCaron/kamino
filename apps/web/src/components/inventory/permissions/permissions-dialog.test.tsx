@@ -55,7 +55,7 @@ it("resumes a partial submit without replaying the first principal’s update", 
   ).toEqual(["teachers", "learners", "learners"])
 })
 
-it("stages a native privilege edit until Submit and preserves the principal’s existing role", async () => {
+it("stages a privilege edit until Submit and preserves the principal’s existing role", async () => {
   vi.mocked(apiVoid).mockReset()
   vi.mocked(apiJson).mockResolvedValue({
     path: "/pool/class",

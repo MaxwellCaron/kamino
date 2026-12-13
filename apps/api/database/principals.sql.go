@@ -9,71 +9,34 @@ import (
 	"context"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const createPrincipalProvider = `-- name: CreatePrincipalProvider :one
-INSERT INTO principal_providers (provider_type, name)
-VALUES ($1, $2)
-ON CONFLICT (provider_type) DO UPDATE SET name = EXCLUDED.name
-RETURNING id
-`
-
-type CreatePrincipalProviderParams struct {
-	ProviderType PrincipalProviderType `json:"provider_type"`
-	Name         string                `json:"name"`
-}
-
-func (q *Queries) CreatePrincipalProvider(ctx context.Context, arg CreatePrincipalProviderParams) (uuid.UUID, error) {
-	row := q.db.QueryRow(ctx, createPrincipalProvider, arg.ProviderType, arg.Name)
-	var id uuid.UUID
-	err := row.Scan(&id)
-	return id, err
-}
-
 const createPrincipalReferences = `-- name: CreatePrincipalReferences :exec
-INSERT INTO principals (provider_id, principal_type, external_id, name)
-SELECT $1::uuid, $2::principal_type, name, name
-FROM unnest($3::text[]) AS name
+INSERT INTO principals (principal_type, external_id, name)
+SELECT $1::principal_type, name, name
+FROM unnest($2::text[]) AS name
 ORDER BY name
-ON CONFLICT (provider_id, external_id) WHERE retired_at IS NULL DO NOTHING
+ON CONFLICT (provider_type, principal_type, external_id) WHERE retired_at IS NULL DO NOTHING
 `
 
 type CreatePrincipalReferencesParams struct {
-	ProviderID    uuid.UUID     `json:"provider_id"`
 	PrincipalType PrincipalType `json:"principal_type"`
 	Names         []string      `json:"names"`
 }
 
 func (q *Queries) CreatePrincipalReferences(ctx context.Context, arg CreatePrincipalReferencesParams) error {
-	_, err := q.db.Exec(ctx, createPrincipalReferences, arg.ProviderID, arg.PrincipalType, arg.Names)
-	return err
-}
-
-const deleteGroupMembership = `-- name: DeleteGroupMembership :exec
-DELETE FROM group_memberships
-WHERE group_id = $1 AND member_id = $2
-`
-
-type DeleteGroupMembershipParams struct {
-	GroupID  uuid.UUID `json:"group_id"`
-	MemberID uuid.UUID `json:"member_id"`
-}
-
-func (q *Queries) DeleteGroupMembership(ctx context.Context, arg DeleteGroupMembershipParams) error {
-	_, err := q.db.Exec(ctx, deleteGroupMembership, arg.GroupID, arg.MemberID)
+	_, err := q.db.Exec(ctx, createPrincipalReferences, arg.PrincipalType, arg.Names)
 	return err
 }
 
 const getPrincipalByID = `-- name: GetPrincipalByID :one
-SELECT id, provider_id, principal_type, external_id, name, full_name, description
+SELECT id, principal_type, external_id, name, full_name, description
 FROM principals
 WHERE id = $1 AND retired_at IS NULL
 `
 
 type GetPrincipalByIDRow struct {
 	ID            uuid.UUID     `json:"id"`
-	ProviderID    uuid.UUID     `json:"provider_id"`
 	PrincipalType PrincipalType `json:"principal_type"`
 	ExternalID    string        `json:"external_id"`
 	Name          *string       `json:"name"`
@@ -86,7 +49,6 @@ func (q *Queries) GetPrincipalByID(ctx context.Context, id uuid.UUID) (GetPrinci
 	var i GetPrincipalByIDRow
 	err := row.Scan(
 		&i.ID,
-		&i.ProviderID,
 		&i.PrincipalType,
 		&i.ExternalID,
 		&i.Name,
@@ -96,28 +58,13 @@ func (q *Queries) GetPrincipalByID(ctx context.Context, id uuid.UUID) (GetPrinci
 	return i, err
 }
 
-const getPrincipalProviderByType = `-- name: GetPrincipalProviderByType :one
-SELECT id
-FROM principal_providers
-WHERE provider_type = $1
-LIMIT 1
-`
-
-func (q *Queries) GetPrincipalProviderByType(ctx context.Context, providerType PrincipalProviderType) (uuid.UUID, error) {
-	row := q.db.QueryRow(ctx, getPrincipalProviderByType, providerType)
-	var id uuid.UUID
-	err := row.Scan(&id)
-	return id, err
-}
-
 const getPrincipalReferences = `-- name: GetPrincipalReferences :many
 SELECT id, external_id FROM principals
-WHERE provider_id = $1 AND principal_type = $2 AND retired_at IS NULL
-AND external_id = ANY($3::text[])
+WHERE provider_type = 'proxmox' AND principal_type = $1 AND retired_at IS NULL
+AND external_id = ANY($2::text[])
 `
 
 type GetPrincipalReferencesParams struct {
-	ProviderID    uuid.UUID     `json:"provider_id"`
 	PrincipalType PrincipalType `json:"principal_type"`
 	Names         []string      `json:"names"`
 }
@@ -128,7 +75,7 @@ type GetPrincipalReferencesRow struct {
 }
 
 func (q *Queries) GetPrincipalReferences(ctx context.Context, arg GetPrincipalReferencesParams) ([]GetPrincipalReferencesRow, error) {
-	rows, err := q.db.Query(ctx, getPrincipalReferences, arg.ProviderID, arg.PrincipalType, arg.Names)
+	rows, err := q.db.Query(ctx, getPrincipalReferences, arg.PrincipalType, arg.Names)
 	if err != nil {
 		return nil, err
 	}
@@ -178,75 +125,14 @@ func (q *Queries) GetPrincipalsByIDs(ctx context.Context, ids []uuid.UUID) ([]Ge
 	return items, nil
 }
 
-const getUserGroups = `-- name: GetUserGroups :many
-SELECT p.id, p.principal_type, p.external_id, p.name, p.full_name, p.description
-FROM group_memberships gm
-JOIN principals p ON p.id = gm.group_id
-WHERE gm.member_id = $1
-ORDER BY p.name
-`
-
-type GetUserGroupsRow struct {
-	ID            uuid.UUID     `json:"id"`
-	PrincipalType PrincipalType `json:"principal_type"`
-	ExternalID    string        `json:"external_id"`
-	Name          *string       `json:"name"`
-	FullName      *string       `json:"full_name"`
-	Description   *string       `json:"description"`
-}
-
-func (q *Queries) GetUserGroups(ctx context.Context, memberID uuid.UUID) ([]GetUserGroupsRow, error) {
-	rows, err := q.db.Query(ctx, getUserGroups, memberID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []GetUserGroupsRow
-	for rows.Next() {
-		var i GetUserGroupsRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.PrincipalType,
-			&i.ExternalID,
-			&i.Name,
-			&i.FullName,
-			&i.Description,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const insertGroupMembership = `-- name: InsertGroupMembership :exec
-INSERT INTO group_memberships (group_id, member_id)
-VALUES ($1, $2)
-ON CONFLICT DO NOTHING
-`
-
-type InsertGroupMembershipParams struct {
-	GroupID  uuid.UUID `json:"group_id"`
-	MemberID uuid.UUID `json:"member_id"`
-}
-
-func (q *Queries) InsertGroupMembership(ctx context.Context, arg InsertGroupMembershipParams) error {
-	_, err := q.db.Exec(ctx, insertGroupMembership, arg.GroupID, arg.MemberID)
-	return err
-}
-
 const listPrincipalDetailsByIDs = `-- name: ListPrincipalDetailsByIDs :many
-SELECT id, provider_id, principal_type, external_id, name, full_name, description
+SELECT id, principal_type, external_id, name, full_name, description
 FROM principals
 WHERE id = ANY($1::UUID[])
 `
 
 type ListPrincipalDetailsByIDsRow struct {
 	ID            uuid.UUID     `json:"id"`
-	ProviderID    uuid.UUID     `json:"provider_id"`
 	PrincipalType PrincipalType `json:"principal_type"`
 	ExternalID    string        `json:"external_id"`
 	Name          *string       `json:"name"`
@@ -265,7 +151,6 @@ func (q *Queries) ListPrincipalDetailsByIDs(ctx context.Context, ids []uuid.UUID
 		var i ListPrincipalDetailsByIDsRow
 		if err := rows.Scan(
 			&i.ID,
-			&i.ProviderID,
 			&i.PrincipalType,
 			&i.ExternalID,
 			&i.Name,
@@ -282,49 +167,31 @@ func (q *Queries) ListPrincipalDetailsByIDs(ctx context.Context, ids []uuid.UUID
 	return items, nil
 }
 
-const markPrincipalMembershipChange = `-- name: MarkPrincipalMembershipChange :execrows
-UPDATE principals SET updated_at = now() WHERE id = $1 AND retired_at IS NULL
-`
-
-func (q *Queries) MarkPrincipalMembershipChange(ctx context.Context, id uuid.UUID) (int64, error) {
-	result, err := q.db.Exec(ctx, markPrincipalMembershipChange, id)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
-const upsertSyncedPrincipal = `-- name: UpsertSyncedPrincipal :one
-INSERT INTO principals (provider_id, principal_type, external_id, name, full_name, description, status, created_at)
-VALUES ($1, $2, $3, $4, NULLIF($5::text, ''), NULLIF($6::text, ''),
-        $7::boolean, $8)
-ON CONFLICT (provider_id, external_id) WHERE retired_at IS NULL
+const upsertSessionPrincipal = `-- name: UpsertSessionPrincipal :one
+INSERT INTO principals (principal_type, external_id, name, full_name, description, status)
+VALUES ($1, $2, $3, NULLIF($4::text, ''), NULLIF($5::text, ''),
+        true)
+ON CONFLICT (provider_type, principal_type, external_id) WHERE retired_at IS NULL
 DO UPDATE SET name = EXCLUDED.name, full_name = EXCLUDED.full_name,
               description = EXCLUDED.description, status = EXCLUDED.status
 RETURNING id
 `
 
-type UpsertSyncedPrincipalParams struct {
-	ProviderID    uuid.UUID          `json:"provider_id"`
-	PrincipalType PrincipalType      `json:"principal_type"`
-	ExternalID    string             `json:"external_id"`
-	Name          *string            `json:"name"`
-	FullName      string             `json:"full_name"`
-	Description   string             `json:"description"`
-	Enabled       bool               `json:"enabled"`
-	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+type UpsertSessionPrincipalParams struct {
+	PrincipalType PrincipalType `json:"principal_type"`
+	ExternalID    string        `json:"external_id"`
+	Name          *string       `json:"name"`
+	FullName      string        `json:"full_name"`
+	Description   string        `json:"description"`
 }
 
-func (q *Queries) UpsertSyncedPrincipal(ctx context.Context, arg UpsertSyncedPrincipalParams) (uuid.UUID, error) {
-	row := q.db.QueryRow(ctx, upsertSyncedPrincipal,
-		arg.ProviderID,
+func (q *Queries) UpsertSessionPrincipal(ctx context.Context, arg UpsertSessionPrincipalParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, upsertSessionPrincipal,
 		arg.PrincipalType,
 		arg.ExternalID,
 		arg.Name,
 		arg.FullName,
 		arg.Description,
-		arg.Enabled,
-		arg.CreatedAt,
 	)
 	var id uuid.UUID
 	err := row.Scan(&id)

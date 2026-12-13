@@ -82,8 +82,11 @@ func prepareFolderDeletionPlan(
 	remove := make([]bool, len(plan.ProxmoxVMs))
 	results := actionbatch.RunBoundedActions(ctx, concurrency, plan.ProxmoxVMs, func(ctx context.Context, index int, planned inventory.FolderDeletionVM) error {
 		live, listed := liveByID[int(planned.VMID)]
-		if planned.ObservationStatus == "conflict" || (listed && (live.Node != planned.Node || proxmox.GuestTypeFromVMType(live.Type) != proxmox.GuestType(planned.GuestType) || live.Pool != planned.ObservedPool)) {
+		if listed && (proxmox.GuestTypeFromVMType(live.Type) != proxmox.GuestType(planned.GuestType) || live.Pool != planned.ObservedPool) {
 			return fmt.Errorf("VM %d placement or identity changed; review the inventory before deleting", planned.VMID)
+		}
+		if listed {
+			planned.Node = live.Node
 		}
 		identity, err := cbs.getIdentity(ctx, proxmox.GuestType(planned.GuestType), planned.Node, int(planned.VMID))
 		if err != nil {
@@ -124,7 +127,10 @@ func prepareFolderDeletionPlan(
 	prepared.ProxmoxVMs = make([]inventory.FolderDeletionVM, 0, len(plan.ProxmoxVMs))
 	for i, ok := range remove {
 		if ok {
-			prepared.ProxmoxVMs = append(prepared.ProxmoxVMs, plan.ProxmoxVMs[i])
+			vm := plan.ProxmoxVMs[i]
+			vm.Node = liveByID[int(vm.VMID)].Node
+			vm.IsTemplate = liveByID[int(vm.VMID)].IsTemplate()
+			prepared.ProxmoxVMs = append(prepared.ProxmoxVMs, vm)
 		}
 	}
 

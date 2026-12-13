@@ -8,6 +8,7 @@ import (
 
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/MaxwellCaron/kamino/database"
@@ -29,7 +30,7 @@ func TestPodOperationRecoveryDatabase(t *testing.T) {
 	defer q.EndPodOperation(ctx, id)
 	expected := uuid.New()
 	const vmid = int32(499001)
-	member := database.RecordPodOperationVMParams{OperationID: id, ExpectedUuid: expected, SourceItemID: uuid.New(), Action: "clone", Node: "node1", GuestType: "qemu", Vmid: vmid, Name: "student-vm"}
+	member := database.RecordPodOperationVMParams{OperationID: id, ExpectedUuid: expected, SourceItemID: uuid.New(), Action: "clone", Node: "former-node", GuestType: "qemu", Vmid: vmid, Name: "student-vm"}
 	if err := q.RecordPodOperationVM(ctx, member); err != nil {
 		t.Fatal(err)
 	}
@@ -40,6 +41,7 @@ func TestPodOperationRecoveryDatabase(t *testing.T) {
 	if n, err := q.CompletePodOperationReview(ctx, id); err != nil || n != 0 {
 		t.Fatalf("running operation could be released: %d, %v", n, err)
 	}
+	var restored, deleted atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			t.Errorf("recovery mutated upstream with %s", r.Method)
@@ -50,8 +52,20 @@ func TestPodOperationRecoveryDatabase(t *testing.T) {
 		switch {
 		case strings.Contains(r.URL.Path, "/tasks/"):
 			data = map[string]any{"status": "stopped", "exitstatus": "OK"}
-		case strings.HasSuffix(r.URL.Path, "/config"):
-			data = map[string]any{"smbios1": "uuid=" + uuid.NewString()}
+		case r.URL.Path == "/api2/json/cluster/resources":
+			list := []proxmox.VM{}
+			if !deleted.Load() {
+				list = append(list, proxmox.VM{VMID: int(vmid), Type: "qemu", Node: "node1"})
+			}
+			data = list
+		case r.URL.Path == "/api2/json/cluster/nextid":
+			data = vmid
+		case r.URL.Path == "/api2/json/nodes/node1/qemu/499001/config":
+			identity := expected
+			if !restored.Load() {
+				identity = uuid.New()
+			}
+			data = map[string]any{"smbios1": "uuid=" + identity.String()}
 		default:
 			t.Errorf("unexpected recovery call %s", r.URL.Path)
 			w.WriteHeader(404)
@@ -67,6 +81,14 @@ func TestPodOperationRecoveryDatabase(t *testing.T) {
 	vms, err := q.ListPodOperationVMs(ctx, id)
 	if err != nil || len(vms) != 1 || !strings.Contains(vms[0].Observation, "identity differs") {
 		t.Fatalf("recovered VMs = %+v, %v", vms, err)
+	}
+	restored.Store(true)
+	for _, observation := range []string{"expected VM present on node1", "VM absent from cluster"} {
+		rows, err := h.loadPodReviews(ctx)
+		if err != nil || len(rows) != 1 || len(rows[0].VMs) != 1 || !strings.Contains(rows[0].VMs[0].Observation, observation) {
+			t.Fatalf("wanted %q, got %+v, %v", observation, rows, err)
+		}
+		deleted.Store(true)
 	}
 	next := database.BeginPodOperationParams{Kind: "Clone", Scope: folder.String()}
 	if _, err := q.BeginPodOperation(ctx, next); !errors.Is(err, pgx.ErrNoRows) {

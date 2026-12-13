@@ -220,11 +220,12 @@ func (h *VMCreateHandler) CreateVM(c *gin.Context) {
 		return
 	}
 
-	itemID, err := h.Service.Native.RecordCreatedGuest(
+	itemID, err := h.Service.Resources.RecordCreatedGuest(
 		c.Request.Context(),
 		targetNode,
 		vmid,
 		upstreamUUID,
+		placement.PoolID,
 	)
 	if err != nil {
 		httpx.WriteLoggedError(c, http.StatusInternalServerError, fmt.Sprintf("Proxmox created VM %d on %s. The guest exists. Its Kamino identity reference could not be saved.", vmid, targetNode), "sync created vm inventory metadata", err)

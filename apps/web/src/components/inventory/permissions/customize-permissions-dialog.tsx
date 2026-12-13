@@ -5,8 +5,8 @@ import {
   AppDialogScrollBody,
 } from "@/components/dialogs/app-dialog"
 import { Dialog, DialogFooter } from "@workspace/ui/components/dialog"
+import type { InventoryAcl, RoleAssignments } from "@/lib/inventory/acl"
 import { ItemDescription, ItemGroup } from "@workspace/ui/components/item"
-import type { NativeAcl, RoleAssignments } from "@/lib/inventory/native-acl"
 import { Tabs, TabsContent, TabsTrigger } from "@workspace/ui/components/tabs"
 import {
   roleDescription,
@@ -31,7 +31,7 @@ export function CustomizePermissionsDialog({
   onSave,
 }: {
   principal: PrincipalOption
-  acl: NativeAcl
+  acl: InventoryAcl
   initial: RoleAssignments
   itemId: string
   onClose: () => void
@@ -45,7 +45,7 @@ export function CustomizePermissionsDialog({
   })
   const deny = Object.hasOwn(roles, "NoAccess")
   const managed = new Set(Object.values(acl.privilege_roles))
-  const nativeRoles = acl.roles.filter(
+  const assignableRoles = acl.roles.filter(
     (role) => role.roleid !== "NoAccess" && !managed.has(role.roleid)
   )
   const { sections, count } = searchPrivilegeSections(
@@ -54,7 +54,7 @@ export function CustomizePermissionsDialog({
   )
   const existingRoles = new Set(acl.roles.map((role) => role.roleid))
   const grants = new Map<string, Array<string>>()
-  for (const role of nativeRoles) {
+  for (const role of assignableRoles) {
     if (!Object.hasOwn(roles, role.roleid)) continue
     for (const privilege of role.privs.split(",")) {
       const sources = grants.get(privilege) ?? []
@@ -104,9 +104,9 @@ export function CustomizePermissionsDialog({
               </p>
             )}
             <TabsContent value="roles">
-              {nativeRoles.length ? (
+              {assignableRoles.length ? (
                 <ItemGroup className="divide-y">
-                  {nativeRoles.map((role) => (
+                  {assignableRoles.map((role) => (
                     <PermissionSwitchRow
                       key={role.roleid}
                       label={role.roleid}

@@ -1,8 +1,9 @@
-package nativeinventory
+package proxmoxinventory
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/MaxwellCaron/kamino/database"
@@ -12,65 +13,30 @@ import (
 )
 
 func (s *Service) EnsureFolder(ctx context.Context, id uuid.UUID) error {
-	snap, err := s.List(ctx)
-	if err != nil {
-		return err
-	}
-	tx, err := s.db.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
-	if err := ensureFolder(ctx, database.New(tx), snap, id); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
-}
-
-func ensureFolder(ctx context.Context, q *database.Queries, snap *Snapshot, id uuid.UUID) error {
-	item, err := snap.Item(id)
+	item, err := s.Resolve(ctx, id)
 	if err != nil {
 		return err
 	}
 	if item.Kind != database.InventoryItemKindFolder {
 		return pgx.ErrNoRows
 	}
-	if item.ParentID != nil {
-		if err := ensureFolder(ctx, q, snap, *item.ParentID); err != nil {
-			return err
-		}
+	bound, err := database.New(s.db).EnsurePoolReference(ctx, database.EnsurePoolReferenceParams{
+		ID: id, PoolPath: item.PoolID, Name: item.Name,
+	})
+	if err == nil && bound != id {
+		return errors.New("pool reference changed")
 	}
-	var pool *string
-	if item.PoolID != "" {
-		pool = &item.PoolID
-	}
-	if err := q.EnsureNativeFolderReference(ctx, database.EnsureNativeFolderReferenceParams{ID: id, ParentID: item.ParentID, Name: item.Name, PoolID: pool}); err != nil {
-		return err
-	}
-	// A same-name historical folder can conflict with the insert. Never attach its
-	// pod or quota state to a different provider path implicitly.
-	bound, err := q.GetFolderPoolBinding(ctx, id)
-	if err != nil {
-		return err
-	}
-	if pool != nil && (bound.BoundPoolID == nil || *bound.BoundPoolID != *pool) {
-		return errors.New("native pool reference conflicts with an existing folder")
-	}
-	return nil
+	return err
 }
 
 // PinGuest stores the guest's observed identity only when a workflow needs a durable
 // handle. A reused VMID cannot replace an existing identity.
 func (s *Service) PinGuest(ctx context.Context, item Item, expected uuid.UUID) (uuid.UUID, error) {
-	if item.UpstreamUUID != uuid.Nil {
-		if expected != uuid.Nil && item.UpstreamUUID != expected {
-			return uuid.Nil, proxmox.ErrVMIdentityMismatch
-		}
-		return item.UpstreamUUID, nil
+	if item.PinnedGuestType != "" && item.PinnedGuestType != *item.GuestType {
+		return uuid.Nil, proxmox.ErrVMIdentityMismatch
 	}
-	snap, err := s.List(ctx)
-	if err != nil {
-		return uuid.Nil, err
+	if item.UpstreamUUID != uuid.Nil && expected == uuid.Nil {
+		return item.UpstreamUUID, nil
 	}
 	identity, err := s.px.GetVMIdentity(ctx, proxmox.GuestType(*item.GuestType), *item.Node, int(*item.Vmid))
 	if err != nil {
@@ -88,23 +54,15 @@ func (s *Service) PinGuest(ctx context.Context, item Item, expected uuid.UUID) (
 	}
 	defer tx.Rollback(ctx)
 	q := database.New(tx)
-	if err := ensureFolder(ctx, q, snap, *item.ParentID); err != nil {
+	if err := q.EnsureGuestReference(ctx, database.EnsureGuestReferenceParams{ID: item.ID, PoolPath: item.PoolID, Name: item.Name, Owned: expected != uuid.Nil}); err != nil {
 		return uuid.Nil, err
 	}
-	if err := q.EnableProxmoxInventoryImport(ctx); err != nil {
-		return uuid.Nil, err
-	}
-	if err := q.EnsureNativeGuestReference(ctx, database.EnsureNativeGuestReferenceParams{ID: item.ID, ParentID: item.ParentID, Name: item.Name}); err != nil {
-		return uuid.Nil, err
-	}
-	_, err = q.EnsureNativeGuestIdentity(ctx, database.EnsureNativeGuestIdentityParams{
-		ID:             item.ID,
-		Node:           *item.Node,
-		Vmid:           *item.Vmid,
-		GuestType:      *item.GuestType,
-		UpstreamUuid:   identity.UpstreamUUID,
-		ObservedPoolID: item.PoolID,
-		IsTemplate:     *item.IsTemplate,
+	_, err = q.EnsureGuestIdentity(ctx, database.EnsureGuestIdentityParams{
+		ID:           item.ID,
+		Node:         *item.Node,
+		Vmid:         *item.Vmid,
+		GuestType:    *item.GuestType,
+		UpstreamUuid: identity.UpstreamUUID,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return uuid.Nil, proxmox.ErrVMIdentityMismatch
@@ -115,6 +73,7 @@ func (s *Service) PinGuest(ctx context.Context, item Item, expected uuid.UUID) (
 	if err := tx.Commit(ctx); err != nil {
 		return uuid.Nil, err
 	}
+	s.Invalidate()
 	return identity.UpstreamUUID, nil
 }
 
@@ -141,31 +100,10 @@ func (s *Service) CreatePool(ctx context.Context, parentID uuid.UUID, name strin
 	if err := s.px.CreatePool(ctx, pool, description); err != nil {
 		return uuid.Nil, err
 	}
-	s.Invalidate()
-	// A newly created pool may not be visible to its creator. Persist its placement
-	// using the parent the caller already resolved.
-	tx, err := s.db.Begin(ctx)
-	if err != nil {
-		return uuid.Nil, err
-	}
-	defer tx.Rollback(ctx)
-	q := database.New(tx)
-	if err := ensureFolder(ctx, q, snap, parent.ID); err != nil {
-		return uuid.Nil, err
-	}
-	id := ResourceID("/pool/" + pool)
-	if existing, err := q.GetBoundFolderForPool(ctx, &pool); err == nil {
-		id = existing
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return uuid.Nil, err
-	}
-	if err := q.EnsureNativeFolderReference(ctx, database.EnsureNativeFolderReferenceParams{ID: id, ParentID: &parent.ID, Name: name, PoolID: &pool}); err != nil {
-		return uuid.Nil, err
-	}
-	if _, err := q.SetFolderPoolBinding(ctx, database.SetFolderPoolBindingParams{PoolID: &pool, FolderID: id, CreatedPool: true}); err != nil {
-		return uuid.Nil, err
-	}
-	return id, tx.Commit(ctx)
+	defer s.Invalidate()
+	return database.New(s.db).EnsurePoolReference(ctx, database.EnsurePoolReferenceParams{
+		ID: ResourceID("/pool/" + pool), PoolPath: pool, Name: name, Owned: true,
+	})
 }
 
 func (s *Service) PoolGuestCount(ctx context.Context, poolID string) (int32, error) {
@@ -187,7 +125,7 @@ func (s *Service) UpdatePoolDescription(ctx context.Context, id uuid.UUID, comme
 	return nil
 }
 
-func (s *Service) RecordCreatedGuest(ctx context.Context, node string, vmid int, expected uuid.UUID) (uuid.UUID, error) {
+func (s *Service) RecordCreatedGuest(ctx context.Context, node string, vmid int, expected uuid.UUID, pool string) (uuid.UUID, error) {
 	s.Invalidate()
 	snap, err := s.List(ctx)
 	if err != nil {
@@ -195,6 +133,9 @@ func (s *Service) RecordCreatedGuest(ctx context.Context, node string, vmid int,
 	}
 	for _, item := range snap.Items {
 		if item.Vmid != nil && int(*item.Vmid) == vmid && *item.Node == node {
+			if item.PoolID != pool {
+				return uuid.Nil, fmt.Errorf("VM %d is outside its intended pool %q", vmid, pool)
+			}
 			if _, err := s.PinGuest(ctx, item, expected); err != nil {
 				return uuid.Nil, err
 			}
@@ -211,6 +152,34 @@ func (s *Service) DeletePool(ctx context.Context, item Item) error {
 	if err := s.px.DeletePool(ctx, item.PoolID); err != nil {
 		return err
 	}
-	s.Invalidate()
-	return database.New(s.db).ClearDeletedPoolSettings(ctx, database.ClearDeletedPoolSettingsParams{ID: item.ID, PoolID: &item.PoolID})
+	defer s.Invalidate()
+	return database.New(s.db).ClearDeletedPoolSettings(ctx, database.ClearDeletedPoolSettingsParams{ID: item.ID, PoolID: item.PoolID})
+}
+
+type PodNetworkScope struct {
+	database.GetPodNetworkScopeForPoolRow
+	RouterNode *string
+}
+
+func (s *Service) GetPodNetworkScopeForInventoryItem(ctx context.Context, id uuid.UUID) (PodNetworkScope, error) {
+	snapshot, err := s.List(ctx)
+	if err != nil {
+		return PodNetworkScope{}, err
+	}
+	item, err := snapshot.Item(id)
+	if err != nil {
+		return PodNetworkScope{}, errors.New("resource unavailable for network scope lookup")
+	}
+	row, err := database.New(s.db).GetPodNetworkScopeForPool(ctx, item.PoolID)
+	scope := PodNetworkScope{GetPodNetworkScopeForPoolRow: row}
+	if err == nil && row.RouterItemID != nil {
+		routers, verifyErr := s.VerifiedGuests(ctx, snapshot, []uuid.UUID{*row.RouterItemID})
+		if verifyErr != nil {
+			return PodNetworkScope{}, verifyErr
+		}
+		if router, ok := routers[*row.RouterItemID]; ok && router.PoolID == router.PinnedPool {
+			scope.RouterNode = router.Node
+		}
+	}
+	return scope, err
 }

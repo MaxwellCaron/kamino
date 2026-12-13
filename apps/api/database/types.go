@@ -12,48 +12,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-type InventoryAceEffect string
-
-const (
-	InventoryAceEffectAllow InventoryAceEffect = "allow"
-	InventoryAceEffectDeny  InventoryAceEffect = "deny"
-)
-
-func (e *InventoryAceEffect) Scan(src interface{}) error {
-	switch s := src.(type) {
-	case []byte:
-		*e = InventoryAceEffect(s)
-	case string:
-		*e = InventoryAceEffect(s)
-	default:
-		return fmt.Errorf("unsupported scan type for InventoryAceEffect: %T", src)
-	}
-	return nil
-}
-
-type NullInventoryAceEffect struct {
-	InventoryAceEffect InventoryAceEffect `json:"inventory_ace_effect"`
-	Valid              bool               `json:"valid"` // Valid is true if InventoryAceEffect is not NULL
-}
-
-// Scan implements the Scanner interface.
-func (ns *NullInventoryAceEffect) Scan(value interface{}) error {
-	if value == nil {
-		ns.InventoryAceEffect, ns.Valid = "", false
-		return nil
-	}
-	ns.Valid = true
-	return ns.InventoryAceEffect.Scan(value)
-}
-
-// Value implements the driver Valuer interface.
-func (ns NullInventoryAceEffect) Value() (driver.Value, error) {
-	if !ns.Valid {
-		return nil, nil
-	}
-	return string(ns.InventoryAceEffect), nil
-}
-
 type InventoryItemKind string
 
 const (
@@ -140,49 +98,6 @@ func (ns NullPodNetworkAllocationKind) Value() (driver.Value, error) {
 	return string(ns.PodNetworkAllocationKind), nil
 }
 
-type PrincipalProviderType string
-
-const (
-	PrincipalProviderTypeActiveDirectory PrincipalProviderType = "active_directory"
-	PrincipalProviderTypeProxmox         PrincipalProviderType = "proxmox"
-	PrincipalProviderTypeSystem          PrincipalProviderType = "system"
-)
-
-func (e *PrincipalProviderType) Scan(src interface{}) error {
-	switch s := src.(type) {
-	case []byte:
-		*e = PrincipalProviderType(s)
-	case string:
-		*e = PrincipalProviderType(s)
-	default:
-		return fmt.Errorf("unsupported scan type for PrincipalProviderType: %T", src)
-	}
-	return nil
-}
-
-type NullPrincipalProviderType struct {
-	PrincipalProviderType PrincipalProviderType `json:"principal_provider_type"`
-	Valid                 bool                  `json:"valid"` // Valid is true if PrincipalProviderType is not NULL
-}
-
-// Scan implements the Scanner interface.
-func (ns *NullPrincipalProviderType) Scan(value interface{}) error {
-	if value == nil {
-		ns.PrincipalProviderType, ns.Valid = "", false
-		return nil
-	}
-	ns.Valid = true
-	return ns.PrincipalProviderType.Scan(value)
-}
-
-// Value implements the driver Valuer interface.
-func (ns NullPrincipalProviderType) Value() (driver.Value, error) {
-	if !ns.Valid {
-		return nil, nil
-	}
-	return string(ns.PrincipalProviderType), nil
-}
-
 type PrincipalType string
 
 const (
@@ -267,102 +182,6 @@ func (ns NullPublishedPodStatus) Value() (driver.Value, error) {
 	return string(ns.PublishedPodStatus), nil
 }
 
-type RequestEventKind string
-
-const (
-	RequestEventKindSubmitted          RequestEventKind = "submitted"
-	RequestEventKindApproved           RequestEventKind = "approved"
-	RequestEventKindExecutionStarted   RequestEventKind = "execution_started"
-	RequestEventKindDenied             RequestEventKind = "denied"
-	RequestEventKindExecuted           RequestEventKind = "executed"
-	RequestEventKindExecutionFailed    RequestEventKind = "execution_failed"
-	RequestEventKindOutcomeUnconfirmed RequestEventKind = "outcome_unconfirmed"
-	RequestEventKindCanceled           RequestEventKind = "canceled"
-)
-
-func (e *RequestEventKind) Scan(src interface{}) error {
-	switch s := src.(type) {
-	case []byte:
-		*e = RequestEventKind(s)
-	case string:
-		*e = RequestEventKind(s)
-	default:
-		return fmt.Errorf("unsupported scan type for RequestEventKind: %T", src)
-	}
-	return nil
-}
-
-type NullRequestEventKind struct {
-	RequestEventKind RequestEventKind `json:"request_event_kind"`
-	Valid            bool             `json:"valid"` // Valid is true if RequestEventKind is not NULL
-}
-
-// Scan implements the Scanner interface.
-func (ns *NullRequestEventKind) Scan(value interface{}) error {
-	if value == nil {
-		ns.RequestEventKind, ns.Valid = "", false
-		return nil
-	}
-	ns.Valid = true
-	return ns.RequestEventKind.Scan(value)
-}
-
-// Value implements the driver Valuer interface.
-func (ns NullRequestEventKind) Value() (driver.Value, error) {
-	if !ns.Valid {
-		return nil, nil
-	}
-	return string(ns.RequestEventKind), nil
-}
-
-type RequestStatus string
-
-const (
-	RequestStatusPending            RequestStatus = "pending"
-	RequestStatusApproved           RequestStatus = "approved"
-	RequestStatusExecuting          RequestStatus = "executing"
-	RequestStatusDenied             RequestStatus = "denied"
-	RequestStatusExecuted           RequestStatus = "executed"
-	RequestStatusExecutionFailed    RequestStatus = "execution_failed"
-	RequestStatusOutcomeUnconfirmed RequestStatus = "outcome_unconfirmed"
-	RequestStatusCanceled           RequestStatus = "canceled"
-)
-
-func (e *RequestStatus) Scan(src interface{}) error {
-	switch s := src.(type) {
-	case []byte:
-		*e = RequestStatus(s)
-	case string:
-		*e = RequestStatus(s)
-	default:
-		return fmt.Errorf("unsupported scan type for RequestStatus: %T", src)
-	}
-	return nil
-}
-
-type NullRequestStatus struct {
-	RequestStatus RequestStatus `json:"request_status"`
-	Valid         bool          `json:"valid"` // Valid is true if RequestStatus is not NULL
-}
-
-// Scan implements the Scanner interface.
-func (ns *NullRequestStatus) Scan(value interface{}) error {
-	if value == nil {
-		ns.RequestStatus, ns.Valid = "", false
-		return nil
-	}
-	ns.Valid = true
-	return ns.RequestStatus.Scan(value)
-}
-
-// Value implements the driver Valuer interface.
-func (ns NullRequestStatus) Value() (driver.Value, error) {
-	if !ns.Valid {
-		return nil, nil
-	}
-	return string(ns.RequestStatus), nil
-}
-
 type ActionEvents struct {
 	ID               int64              `json:"id"`
 	ActorPrincipalID *uuid.UUID         `json:"actor_principal_id"`
@@ -409,16 +228,6 @@ type FolderVmCapacityReservations struct {
 	VmCount   int32              `json:"vm_count"`
 	Operation string             `json:"operation"`
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
-}
-
-type PersonalPods struct {
-	ID              uuid.UUID          `json:"id"`
-	UserPrincipalID uuid.UUID          `json:"user_principal_id"`
-	FolderID        uuid.UUID          `json:"folder_id"`
-	NetworkNumber   int32              `json:"network_number"`
-	CloneTargetKey  string             `json:"clone_target_key"`
-	CreatedAt       pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
 }
 
 type PodCloneTargets struct {
@@ -473,25 +282,6 @@ type PodOperations struct {
 	StartedAt   pgtype.Timestamptz `json:"started_at"`
 }
 
-type ProxmoxVms struct {
-	InventoryItemID   uuid.UUID          `json:"inventory_item_id"`
-	Node              string             `json:"node"`
-	Vmid              int32              `json:"vmid"`
-	GuestType         string             `json:"guest_type"`
-	UpstreamUuid      uuid.UUID          `json:"upstream_uuid"`
-	ObservedPoolID    string             `json:"observed_pool_id"`
-	ObservationStatus string             `json:"observation_status"`
-	LastSeenAt        pgtype.Timestamptz `json:"last_seen_at"`
-	LastCheckedAt     pgtype.Timestamptz `json:"last_checked_at"`
-	IsTemplate        bool               `json:"is_template"`
-	Notes             *string            `json:"notes"`
-	CpuCount          *int32             `json:"cpu_count"`
-	MemoryMb          *int32             `json:"memory_mb"`
-	DiskGb            *float64           `json:"disk_gb"`
-	CreatedAt         pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt         pgtype.Timestamptz `json:"updated_at"`
-}
-
 type PublishedPods struct {
 	ID                   uuid.UUID          `json:"id"`
 	Title                string             `json:"title"`
@@ -503,20 +293,8 @@ type PublishedPods struct {
 	PublisherPrincipalID uuid.UUID          `json:"publisher_principal_id"`
 	NetworkProfileKey    string             `json:"network_profile_key"`
 	CloneTargetKey       string             `json:"clone_target_key"`
-	CloneCount           int32              `json:"clone_count"`
 	CreatedAt            pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt            pgtype.Timestamptz `json:"updated_at"`
-}
-
-type RequestEvents struct {
-	ID               int64              `json:"id"`
-	RequestID        uuid.UUID          `json:"request_id"`
-	EventKind        RequestEventKind   `json:"event_kind"`
-	ActorPrincipalID *uuid.UUID         `json:"actor_principal_id"`
-	FromStatus       NullRequestStatus  `json:"from_status"`
-	ToStatus         RequestStatus      `json:"to_status"`
-	ErrorMessage     *string            `json:"error_message"`
-	CreatedAt        pgtype.Timestamptz `json:"created_at"`
 }
 
 type VmActionClaims struct {

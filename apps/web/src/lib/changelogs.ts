@@ -216,7 +216,7 @@ export const RELEASES: Array<Release> = [
         tag: "New",
         tone: "emerald",
         items: [
-          "Added an optional Download SPICE config action on VM consoles for native remote-viewer clients.",
+          "Added an optional Download SPICE config action on VM consoles for remote-viewer clients.",
         ],
       },
     ],
@@ -230,7 +230,7 @@ export const RELEASES: Array<Release> = [
         tone: "emerald",
         items: [
           "Added end-to-end Proxmox LXC container support across sync, inventory, permissions, actions, snapshots, and consoles.",
-          "Added Proxmox as a principal provider alongside Active Directory, including native user and group synchronization.",
+          "Added Proxmox as a principal provider alongside Active Directory, including synchronization of Proxmox users and groups.",
           "Added admin controls for enabling and disabling user accounts, including disabled-account sync and session revocation.",
           "Added editable descriptions to inventory folders.",
           "Added shared-storage usage to admin cluster statistics.",
@@ -318,7 +318,7 @@ export const RELEASES: Array<Release> = [
         tag: "Improved",
         tone: "indigo",
         items: [
-          "Rebuilt the inventory tree with virtualization, lazy mounting, native scrolling, search, and horizontal resizing.",
+          "Rebuilt the inventory tree with virtualization, lazy mounting, browser scrolling, search, and horizontal resizing.",
           "Improved inventory routing, selection, and automatic scrolling to the active item.",
           "Improved VMID allocation with configurable ranges, centralized reservations, and concurrency protection.",
           "Improved mutation toasts for bulk inventory, pod, request, principal, SDN, and Proxmox sync actions.",

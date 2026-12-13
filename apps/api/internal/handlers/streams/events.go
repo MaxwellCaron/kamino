@@ -18,7 +18,7 @@ import (
 
 type eventsAuthz interface {
 	IsManager(ctx context.Context, principalID uuid.UUID) (bool, error)
-	FilterVisibleStatuses(ctx context.Context, principalID uuid.UUID, statuses map[int]string) (map[int]string, error)
+	VisibleStatuses(ctx context.Context) (map[int]string, error)
 }
 
 type EventsHandler struct {
@@ -87,11 +87,7 @@ func (h *EventsHandler) Stream(c *gin.Context) {
 			return
 		}
 
-		initialStatuses, err := h.Authz.FilterVisibleStatuses(
-			c.Request.Context(),
-			principalID,
-			h.VMNotifier.Current(),
-		)
+		initialStatuses, err := h.Authz.VisibleStatuses(c.Request.Context())
 		if err != nil {
 			httpx.WriteLoggedError(c, http.StatusInternalServerError, "failed to authorize VM statuses", "filter initial vm status event", err)
 			return
@@ -160,7 +156,7 @@ func (h *EventsHandler) streamLoop(
 				continue
 			}
 
-			filteredStatuses, err := h.filterVMStatuses(c.Request.Context(), principalID, event.Statuses)
+			filteredStatuses, err := h.Authz.VisibleStatuses(c.Request.Context())
 			if err != nil {
 				return
 			}
@@ -199,15 +195,6 @@ func (h *EventsHandler) streamLoop(
 			flusher.Flush()
 		}
 	}
-}
-
-// filterVMStatuses recomputes visible VM statuses with a fresh principal cache each call.
-func (h *EventsHandler) filterVMStatuses(
-	ctx context.Context,
-	principalID uuid.UUID,
-	statuses map[int]string,
-) (map[int]string, error) {
-	return h.Authz.FilterVisibleStatuses(httpx.FreshAuthzContext(ctx), principalID, statuses)
 }
 
 // authorizePublishProgressEvent rechecks Manager status fresh for every progress event.

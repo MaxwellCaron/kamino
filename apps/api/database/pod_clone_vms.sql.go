@@ -32,11 +32,11 @@ INSERT INTO cloned_pod_vms (
 `
 
 type InsertClonedPodVMParams struct {
-	ClonedPodID      uuid.UUID `json:"cloned_pod_id"`
-	PublishedPodVmID uuid.UUID `json:"published_pod_vm_id"`
-	InventoryItemID  uuid.UUID `json:"inventory_item_id"`
-	HostOctet        *int32    `json:"host_octet"`
-	SortOrder        int32     `json:"sort_order"`
+	ClonedPodID      uuid.UUID  `json:"cloned_pod_id"`
+	PublishedPodVmID uuid.UUID  `json:"published_pod_vm_id"`
+	InventoryItemID  *uuid.UUID `json:"inventory_item_id"`
+	HostOctet        *int32     `json:"host_octet"`
+	SortOrder        int32      `json:"sort_order"`
 }
 
 func (q *Queries) InsertClonedPodVM(ctx context.Context, arg InsertClonedPodVMParams) error {
@@ -51,47 +51,28 @@ func (q *Queries) InsertClonedPodVM(ctx context.Context, arg InsertClonedPodVMPa
 }
 
 const listClonedPodVMs = `-- name: ListClonedPodVMs :many
-SELECT
-    cpv.cloned_pod_id,
-    cpv.inventory_item_id,
-    ii.name,
-    pv.node,
-    pv.vmid,
-    pv.cpu_count,
-    pv.memory_mb,
-    pv.disk_gb,
-    cpv.host_octet,
-    ppv.is_router,
-    ppv.segment_key,
-    cpv.sort_order
-FROM cloned_pod_vms cpv
-JOIN inventory_items ii
-  ON ii.id = cpv.inventory_item_id
-JOIN published_pod_vms ppv
-  ON ppv.id = cpv.published_pod_vm_id
-LEFT JOIN proxmox_vms pv
-  ON pv.inventory_item_id = cpv.inventory_item_id AND pv.observation_status = 'present'
-WHERE cpv.cloned_pod_id = $1
-ORDER BY cpv.sort_order ASC
+SELECT member.cloned_pod_id, member.inventory_item_id, spec.name, pool.pool_path,
+       member.host_octet, spec.is_router, spec.segment_key
+FROM cloned_pod_vms member
+JOIN cloned_pods clone ON clone.id = member.cloned_pod_id
+JOIN resource_references pool ON pool.id = clone.folder_id
+JOIN published_pod_vms spec ON spec.id = member.published_pod_vm_id
+WHERE member.cloned_pod_id = ANY($1::uuid[])
+ORDER BY member.cloned_pod_id, member.sort_order
 `
 
 type ListClonedPodVMsRow struct {
-	ClonedPodID     uuid.UUID `json:"cloned_pod_id"`
-	InventoryItemID uuid.UUID `json:"inventory_item_id"`
-	Name            string    `json:"name"`
-	Node            *string   `json:"node"`
-	Vmid            *int32    `json:"vmid"`
-	CpuCount        *int32    `json:"cpu_count"`
-	MemoryMb        *int32    `json:"memory_mb"`
-	DiskGb          *float64  `json:"disk_gb"`
-	HostOctet       *int32    `json:"host_octet"`
-	IsRouter        bool      `json:"is_router"`
-	SegmentKey      *string   `json:"segment_key"`
-	SortOrder       int32     `json:"sort_order"`
+	ClonedPodID     uuid.UUID  `json:"cloned_pod_id"`
+	InventoryItemID *uuid.UUID `json:"inventory_item_id"`
+	Name            string     `json:"name"`
+	PoolPath        string     `json:"pool_path"`
+	HostOctet       *int32     `json:"host_octet"`
+	IsRouter        bool       `json:"is_router"`
+	SegmentKey      *string    `json:"segment_key"`
 }
 
-func (q *Queries) ListClonedPodVMs(ctx context.Context, clonedPodID uuid.UUID) ([]ListClonedPodVMsRow, error) {
-	rows, err := q.db.Query(ctx, listClonedPodVMs, clonedPodID)
+func (q *Queries) ListClonedPodVMs(ctx context.Context, cloneIds []uuid.UUID) ([]ListClonedPodVMsRow, error) {
+	rows, err := q.db.Query(ctx, listClonedPodVMs, cloneIds)
 	if err != nil {
 		return nil, err
 	}
@@ -103,15 +84,10 @@ func (q *Queries) ListClonedPodVMs(ctx context.Context, clonedPodID uuid.UUID) (
 			&i.ClonedPodID,
 			&i.InventoryItemID,
 			&i.Name,
-			&i.Node,
-			&i.Vmid,
-			&i.CpuCount,
-			&i.MemoryMb,
-			&i.DiskGb,
+			&i.PoolPath,
 			&i.HostOctet,
 			&i.IsRouter,
 			&i.SegmentKey,
-			&i.SortOrder,
 		); err != nil {
 			return nil, err
 		}

@@ -22,7 +22,7 @@ type failedPodProvisionCleanupCallbacks struct {
 	deleteProxmoxVM   func(ctx context.Context, node string, vmid int) error
 	deleteInventoryVM func(ctx context.Context, itemID uuid.UUID) error
 
-	// Folder-plan phase catches synced guests/pools not in the created map.
+	// Folder-plan phase catches recorded guests/pools not in the created map.
 	buildFolderPlan        func(ctx context.Context, folderID uuid.UUID) (inventory.FolderDeletionPlan, error)
 	prepareFolderPlan      func(ctx context.Context, plan inventory.FolderDeletionPlan, concurrency int) (inventory.FolderDeletionPlan, error)
 	deleteFolderResourceVM func(ctx context.Context, vm inventory.FolderDeletionVM) error

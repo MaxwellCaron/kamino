@@ -368,7 +368,7 @@ func (h *PodsHandler) DeletePublished(c *gin.Context) {
 		return pgx.BeginFunc(ctx, h.DB, func(tx pgx.Tx) error {
 			q := database.New(tx)
 			if err := deletePublishedPodMetadata(ctx, func(ctx context.Context) (int64, error) { return q.DeletePublishedPod(ctx, pod.ID) },
-				func(ctx context.Context) error { return q.DeleteInventoryItem(ctx, pod.SourceFolderID) }); err != nil {
+				func(ctx context.Context) error { return q.DeleteFolderReferences(ctx, pod.SourceFolderID) }); err != nil {
 				return err
 			}
 			return q.EndPodOperation(ctx, podOperationID(ctx))

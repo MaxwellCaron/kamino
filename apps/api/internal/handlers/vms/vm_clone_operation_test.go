@@ -189,7 +189,7 @@ func TestVMCloneCloneVM_ScopedRejectsZeroNICSourceForManagerPersonalPod(t *testi
 			return &proxmox.VMHardwareConfig{Networks: []proxmox.VMHardwareNetwork{}}, nil
 		},
 	}
-	reader := &fakePodNetworkScopeReader{row: database.GetPodNetworkScopeForInventoryItemRow{
+	reader := &fakePodNetworkScopeReader{row: database.GetPodNetworkScopeForPoolRow{
 		Kind:          database.PodNetworkAllocationKindPersonalPod,
 		FolderID:      targetFolderID,
 		NetworkNumber: 42,
@@ -235,7 +235,7 @@ func TestVMCloneCloneVM_ScopedRejectsZeroNICSourceDevPod(t *testing.T) {
 			return &proxmox.VMHardwareConfig{Networks: []proxmox.VMHardwareNetwork{}}, nil
 		},
 	}
-	reader := &fakePodNetworkScopeReader{row: database.GetPodNetworkScopeForInventoryItemRow{
+	reader := &fakePodNetworkScopeReader{row: database.GetPodNetworkScopeForPoolRow{
 		Kind:              database.PodNetworkAllocationKindDevPod,
 		FolderID:          targetFolderID,
 		NetworkNumber:     17,

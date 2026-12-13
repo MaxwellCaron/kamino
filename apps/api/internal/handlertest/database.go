@@ -13,9 +13,9 @@ import (
 // NewTestDatabase applies the current schema to a private schema in the disposable test database.
 func NewTestDatabase(t *testing.T, schemaPath string) *pgxpool.Pool {
 	t.Helper()
-	dsn := os.Getenv("KAMINO_SYNC_TEST_DATABASE_URL")
+	dsn := os.Getenv("KAMINO_TEST_DATABASE_URL")
 	if dsn == "" {
-		t.Skip("set KAMINO_SYNC_TEST_DATABASE_URL to a disposable PostgreSQL database")
+		t.Skip("set KAMINO_TEST_DATABASE_URL to a disposable PostgreSQL database")
 	}
 	ctx := context.Background()
 	db, err := pgxpool.New(ctx, dsn)

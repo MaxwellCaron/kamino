@@ -28,10 +28,10 @@ describe("searchDocs", () => {
   })
 
   it("gates admin guide sections behind canAdminister", () => {
-    const withoutAdmin = searchDocs("proxmox sync", managerAccess)
+    const withoutAdmin = searchDocs("management roles", managerAccess)
     expect(withoutAdmin.some((m) => m.docKey === "admin")).toBe(false)
 
-    const withAdmin = searchDocs("proxmox sync", adminAccess)
+    const withAdmin = searchDocs("management roles", adminAccess)
     expect(withAdmin.some((m) => m.docKey === "admin")).toBe(true)
   })
 

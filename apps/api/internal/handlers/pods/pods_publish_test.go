@@ -437,9 +437,6 @@ func TestPreservePublishedPodTemplateRefs(t *testing.T) {
 			ID:                    existingID,
 			SourceInventoryItemID: sourceID,
 			Name:                  "web-1",
-			CpuCount:              2,
-			MemoryMb:              2048,
-			DiskGb:                20,
 		},
 	}
 	requestVMs := []normalizedPublishPodVM{

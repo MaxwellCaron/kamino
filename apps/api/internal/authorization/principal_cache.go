@@ -4,7 +4,6 @@ import (
 	"context"
 	"sync"
 
-	"github.com/MaxwellCaron/kamino/database"
 	"github.com/MaxwellCaron/kamino/internal/principals"
 	"github.com/google/uuid"
 )
@@ -33,35 +32,11 @@ func (s *Service) Membership(ctx context.Context, principalID uuid.UUID) (princi
 			return membership, nil
 		}
 	}
-	var membership principals.Membership
-	var err error
-	if s.RealmMembership != nil {
-		membership, err = s.RealmMembership(ctx, principalID)
-	} else {
-		membership.PrincipalIDs, err = database.New(s.db).ListEffectivePrincipalIDs(ctx, principalID)
-	}
+	membership, err := s.realmMembership(ctx, principalID)
 	if err == nil && cache != nil {
 		cache.data[principalID] = membership
 	}
 	return membership, err
-}
-
-func HasProtectedPrincipalAccess(
-	ctx context.Context,
-	db dbtx,
-	principalID uuid.UUID,
-	protectedPrincipalIDs map[uuid.UUID]struct{},
-) (bool, error) {
-	if len(protectedPrincipalIDs) == 0 {
-		return false, nil
-	}
-
-	effectivePrincipalIDs, err := database.New(db).ListEffectivePrincipalIDs(ctx, principalID)
-	if err != nil {
-		return false, err
-	}
-
-	return containsProtectedPrincipal(effectivePrincipalIDs, protectedPrincipalIDs), nil
 }
 
 func containsProtectedPrincipal(ids []uuid.UUID, protectedPrincipalIDs map[uuid.UUID]struct{}) bool {

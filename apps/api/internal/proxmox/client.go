@@ -120,6 +120,11 @@ func (e *apiStatusError) Error() string { return e.message }
 
 func (e *apiStatusError) Unwrap() error { return e.cause }
 
+func IsPermissionDenied(err error) bool {
+	var status *apiStatusError
+	return errors.As(err, &status) && status.statusCode == http.StatusForbidden
+}
+
 func IsNotFound(err error) bool {
 	var statusErr *apiStatusError
 	return errors.As(err, &statusErr) && statusErr.statusCode == http.StatusNotFound

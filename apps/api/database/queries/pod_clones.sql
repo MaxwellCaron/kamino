@@ -4,9 +4,6 @@ SELECT
     pod_id,
     source_inventory_item_id,
     name,
-    cpu_count,
-    memory_mb,
-    disk_gb,
     role_id,
     is_router,
     segment_key,
@@ -99,15 +96,12 @@ SELECT
     cp.clone_target_key,
     cp.created_at,
     cp.updated_at,
-    COUNT(DISTINCT cpv.inventory_item_id)::int AS vm_count,
     COUNT(DISTINCT question.id)::int AS question_total,
     COUNT(DISTINCT answer.source_question_id)
         FILTER (WHERE answer.is_correct)::int AS question_answered
 FROM cloned_pods cp
 JOIN principals p
   ON p.id = cp.user_principal_id
-LEFT JOIN cloned_pod_vms cpv
-  ON cpv.cloned_pod_id = cp.id
 LEFT JOIN published_pod_tasks task
   ON task.pod_id = cp.pod_id
 LEFT JOIN published_pod_task_questions question
@@ -160,22 +154,6 @@ SELECT
     updated_at
 FROM cloned_pods
 WHERE id = $1;
-
--- name: ListClonedPodRuntimeVMsByCloneIDs :many
-SELECT
-    cpv.cloned_pod_id,
-    cpv.inventory_item_id,
-    ii.name,
-    pv.node,
-    pv.vmid,
-    cpv.sort_order
-FROM cloned_pod_vms cpv
-JOIN inventory_items ii
-  ON ii.id = cpv.inventory_item_id
-LEFT JOIN proxmox_vms pv
-  ON pv.inventory_item_id = cpv.inventory_item_id AND pv.observation_status = 'present'
-WHERE cpv.cloned_pod_id = ANY(sqlc.arg(clone_ids)::UUID[])
-ORDER BY cpv.cloned_pod_id, cpv.sort_order ASC;
 
 -- name: GetAccessibleClonedPodByID :one
 SELECT
@@ -279,27 +257,6 @@ candidate AS (
     ORDER BY choices.priority, choices.network_number
     LIMIT 1
 ),
-allocation AS (
-    INSERT INTO pod_network_allocations (
-        network_number,
-        kind,
-        network_profile_key,
-        clone_target_key,
-        allocation_batch_id,
-        allocation_batch_start,
-        folder_id
-    )
-    SELECT
-        candidate.network_number,
-        'published_clone',
-        sqlc.arg(network_profile_key),
-        sqlc.arg(clone_target_key),
-        sqlc.narg(allocation_batch_id),
-        candidate.network_start,
-        sqlc.arg(folder_id)
-    FROM candidate
-    RETURNING id, network_number
-),
 inserted AS (
     INSERT INTO cloned_pods (
         id,
@@ -315,10 +272,10 @@ inserted AS (
         sqlc.arg(pod_id),
         sqlc.arg(user_principal_id),
         sqlc.arg(folder_id),
-        allocation.network_number,
+        candidate.network_number,
         sqlc.arg(network_profile_key),
         sqlc.arg(clone_target_key)
-    FROM allocation
+    FROM candidate
     RETURNING
         id,
         pod_id,
@@ -330,11 +287,26 @@ inserted AS (
         created_at,
         updated_at
 ),
-_link AS (
-    UPDATE pod_network_allocations AS pna
-    SET cloned_pod_id = inserted.id
-    FROM inserted, allocation
-    WHERE pna.id = allocation.id
+allocation AS (
+    INSERT INTO pod_network_allocations (
+        network_number,
+        kind,
+        network_profile_key,
+        clone_target_key,
+        allocation_batch_id,
+        allocation_batch_start,
+        folder_id, cloned_pod_id
+    )
+    SELECT
+        candidate.network_number,
+        'published_clone',
+        sqlc.arg(network_profile_key),
+        sqlc.arg(clone_target_key),
+        sqlc.narg(allocation_batch_id),
+        candidate.network_start,
+        inserted.folder_id, inserted.id
+    FROM candidate JOIN inserted ON inserted.network_number = candidate.network_number
+    RETURNING id, network_number
 )
 SELECT
     id,

@@ -317,7 +317,7 @@ func (h *PodsHandler) recordReclonedPodVMs(
 		if err := q.InsertClonedPodVM(ctx, database.InsertClonedPodVMParams{
 			ClonedPodID:      cloneID,
 			PublishedPodVmID: result.published.ID,
-			InventoryItemID:  result.clone.InventoryItemID,
+			InventoryItemID:  &result.clone.InventoryItemID,
 			HostOctet:        result.published.HostOctet,
 			SortOrder:        result.published.SortOrder,
 		}); err != nil {

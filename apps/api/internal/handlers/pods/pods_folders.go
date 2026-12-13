@@ -11,6 +11,7 @@ import (
 	"github.com/MaxwellCaron/kamino/internal/authorization"
 	"github.com/MaxwellCaron/kamino/internal/inventory"
 	"github.com/MaxwellCaron/kamino/internal/inventoryops"
+	"github.com/MaxwellCaron/kamino/internal/proxmoxinventory"
 	"github.com/google/uuid"
 )
 
@@ -31,12 +32,12 @@ type publishFolderNetworkMetadata struct {
 }
 
 func buildPublishPodFolderOptions(
-	rows []database.GetVisibleInventoryItemsForPrincipalRow,
+	rows []proxmoxinventory.Row,
 	podsFolderID uuid.UUID,
 	publishedPodFolderIDs map[uuid.UUID]struct{},
 	networkMetadata map[uuid.UUID]publishFolderNetworkMetadata,
 ) []publishPodFolderOption {
-	rowsByID := make(map[uuid.UUID]database.GetVisibleInventoryItemsForPrincipalRow, len(rows))
+	rowsByID := make(map[uuid.UUID]proxmoxinventory.Row, len(rows))
 	for _, row := range rows {
 		rowsByID[row.ID] = row
 	}
@@ -164,7 +165,7 @@ func findPodFolder(
 
 func inventoryPath(
 	id uuid.UUID,
-	rowsByID map[uuid.UUID]database.GetVisibleInventoryItemsForPrincipalRow,
+	rowsByID map[uuid.UUID]proxmoxinventory.Row,
 ) string {
 	parts := make([]string, 0, 4)
 	for currentID := id; currentID != uuid.Nil; {
@@ -209,7 +210,7 @@ func (h *PodsHandler) ensurePodsFolderID(ctx context.Context) (uuid.UUID, error)
 	if !found {
 		return uuid.Nil, errConfiguredPodsFolderMissing
 	}
-	if err := h.Service.Native.EnsureFolder(ctx, id); err != nil {
+	if err := h.Service.Resources.EnsureFolder(ctx, id); err != nil {
 		return uuid.Nil, err
 	}
 	return id, nil
@@ -227,7 +228,7 @@ func (h *PodsHandler) ensurePersonalPodsFolderID(ctx context.Context) (uuid.UUID
 	if !found {
 		return uuid.Nil, errConfiguredPersonalPodsFolderMissing
 	}
-	if err := h.Service.Native.EnsureFolder(ctx, id); err != nil {
+	if err := h.Service.Resources.EnsureFolder(ctx, id); err != nil {
 		return uuid.Nil, err
 	}
 	return id, nil
@@ -268,7 +269,7 @@ func (h *PodsHandler) publishPodFolders(
 
 func (h *PodsHandler) loadPublishFolderNetworkMetadata(
 	ctx context.Context,
-	rows []database.GetVisibleInventoryItemsForPrincipalRow,
+	rows []proxmoxinventory.Row,
 	podsFolderID uuid.UUID,
 ) map[uuid.UUID]publishFolderNetworkMetadata {
 	result := make(map[uuid.UUID]publishFolderNetworkMetadata)

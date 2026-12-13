@@ -22,12 +22,11 @@ import (
 	vmshttp "github.com/MaxwellCaron/kamino/internal/handlers/vms"
 	"github.com/MaxwellCaron/kamino/internal/inventory"
 	"github.com/MaxwellCaron/kamino/internal/middleware"
-	"github.com/MaxwellCaron/kamino/internal/nativeinventory"
 	"github.com/MaxwellCaron/kamino/internal/personalpods"
 	"github.com/MaxwellCaron/kamino/internal/podnetwork"
 	"github.com/MaxwellCaron/kamino/internal/proxmox"
 	"github.com/MaxwellCaron/kamino/internal/proxmox/vmstatus"
-	"github.com/MaxwellCaron/kamino/internal/requestarchive"
+	"github.com/MaxwellCaron/kamino/internal/proxmoxinventory"
 	"github.com/MaxwellCaron/kamino/internal/routes"
 	"github.com/MaxwellCaron/kamino/internal/vmactions"
 	"github.com/MaxwellCaron/kamino/internal/vmidalloc"
@@ -90,26 +89,22 @@ func main() {
 	serviceCtx := proxmox.WithServiceCredentials(context.Background())
 	go vmStatusNotifier.Start(serviceCtx)
 
-	protectedACLPrincipalIDs, err := server.PrincipalProvider.BootstrapGroupReference(context.Background(), strings.TrimSpace(config.PrincipalBootstrapAdminGroup))
+	protectedManagementGroups, err := server.PrincipalProvider.BootstrapGroupReference(context.Background(), strings.TrimSpace(config.PrincipalBootstrapAdminGroup))
 	if err != nil {
 		log.Fatalf("Configure Kamino administration group: %v", err)
 	}
-	authzService := authorization.NewService(server.DBPool, protectedACLPrincipalIDs)
-	// Initialize handlers
+	resources := proxmoxinventory.New(server.ProxmoxClient, server.DBPool)
 	inventoryService := inventory.NewService(
 		server.DBPool,
 		inventoryNotifier,
-		protectedACLPrincipalIDs,
+		resources,
 	)
 
-	native := nativeinventory.New(server.ProxmoxClient, server.DBPool)
-	inventoryService.Native = native
-	authzService.Native = native
-	authzService.RealmMembership = server.PrincipalProvider.Membership
+	authzService := authorization.NewService(server.DBPool, protectedManagementGroups, resources, server.PrincipalProvider.Membership)
 	auditService := audit.NewService(server.DBPool)
 	go auditService.StartRetention(context.Background())
 	inventoryHandler := &inventoryhttp.InventoryHandler{
-		Native:             native,
+		Resources:          resources,
 		Service:            inventoryService,
 		Notifier:           inventoryNotifier,
 		PX:                 server.ProxmoxClient,
@@ -154,7 +149,7 @@ func main() {
 		Claims:  vmActionClaims,
 		Audit:   auditService,
 
-		NetworkScopeReader: database.New(server.DBPool),
+		NetworkScopeReader: resources,
 		NetworkCatalog:     networkCatalog,
 	}
 	vmidAllocator := vmidalloc.New(server.ProxmoxClient, database.New(server.DBPool))
@@ -168,7 +163,7 @@ func main() {
 		Allocator:             vmidAllocator,
 		TemplatesFolderItemID: vmTemplatesFolderItemID,
 		TemplateLibrary:       inventoryService,
-		NetworkScopeReader:    database.New(server.DBPool),
+		NetworkScopeReader:    resources,
 		NetworkCatalog:        networkCatalog,
 	}
 	routerTemplateItemID, err := parseOptionalUUID(server.Config.PodRouterTemplate)
@@ -193,7 +188,6 @@ func main() {
 	}
 	podsHandler := &podshttp.PodsHandler{
 		PX:                              server.ProxmoxClient,
-		Importer:                        server.ProxmoxImport,
 		Service:                         inventoryService,
 		Authz:                           authzService,
 		DB:                              server.DBPool,
@@ -234,7 +228,6 @@ func main() {
 		Authz: authzService,
 	}
 	authzHandler := &principalshttp.AuthorizationHandler{Authz: authzService, Audit: auditService}
-	go requestarchive.Reconcile(serviceCtx, server.DBPool, server.ProxmoxClient, auditService)
 
 	if swept, err := inventoryService.SweepExpiredFolderVMCapacityReservations(context.Background()); err != nil {
 		log.Printf("Expired capacity reservation sweep failed: %v", err)

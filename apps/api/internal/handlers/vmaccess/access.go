@@ -23,21 +23,28 @@ func ResolveVerifiedVMItemPermission(
 	required authorization.Mask,
 	lock bool,
 ) (vmactions.Target, *httpx.RequestError) {
+	if reqErr := CheckVMItemPermission(ctx, authzService, principalID, itemID, required); reqErr != nil {
+		return vmactions.Target{}, reqErr
+	}
+	return ResolveVerifiedVMItem(ctx, authzService, px, itemID, lock)
+}
+
+func CheckVMItemPermission(ctx context.Context, authzService vmRecordAuthorizer, principalID, itemID uuid.UUID, required authorization.Mask) *httpx.RequestError {
 	err := authzService.Require(ctx, principalID, itemID, required)
 	switch {
 	case err == nil:
 	case errors.Is(err, pgx.ErrNoRows):
-		return vmactions.Target{}, &httpx.RequestError{
+		return &httpx.RequestError{
 			Status:      http.StatusNotFound,
 			UserMessage: "item not found",
 		}
 	case authorization.IsForbidden(err):
-		return vmactions.Target{}, &httpx.RequestError{
+		return &httpx.RequestError{
 			Status:      http.StatusForbidden,
 			UserMessage: "forbidden",
 		}
 	default:
-		return vmactions.Target{}, &httpx.RequestError{
+		return &httpx.RequestError{
 			Status:      http.StatusInternalServerError,
 			UserMessage: "authorization failed",
 			Operation:   "authorize inventory resource",
@@ -45,7 +52,7 @@ func ResolveVerifiedVMItemPermission(
 		}
 	}
 
-	return ResolveVerifiedVMItem(ctx, authzService, px, itemID, lock)
+	return nil
 }
 
 func ResolveVerifiedVMItem(

@@ -74,7 +74,7 @@ func (h *PodsHandler) PowerClonedPod(c *gin.Context) {
 		statuses,
 	)
 
-	response, err := h.hydrateClonedPod(c.Request.Context(), q, principalID, clone)
+	response, err := h.hydrateClonedPod(c.Request.Context(), q, clone)
 	if err != nil {
 		httpx.WriteLoggedError(c, http.StatusInternalServerError, "failed to load cloned pod details", "hydrate cloned pod after power action", err)
 		return

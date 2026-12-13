@@ -97,7 +97,7 @@ func (h *PodsHandler) GetCatalogPodClone(c *gin.Context) {
 		return
 	}
 
-	response, err := h.hydrateClonedPod(c.Request.Context(), q, principalID, clone)
+	response, err := h.hydrateClonedPod(c.Request.Context(), q, clone)
 	if err != nil {
 		httpx.WriteLoggedError(c, http.StatusInternalServerError, "failed to load cloned pod details", "hydrate cloned pod", err)
 		return
@@ -170,7 +170,7 @@ func (h *PodsHandler) ListCatalogCloneSummaries(c *gin.Context) {
 	for _, row := range cloneRows {
 		cloneIDs = append(cloneIDs, row.ID)
 	}
-	statusByClone, err := h.clonedPodRuntimeStatusByCloneIDs(c.Request.Context(), q, cloneIDs)
+	runtimeByClone, err := h.cloneRuntimeByID(c.Request.Context(), q, cloneIDs)
 	if err != nil {
 		httpx.WriteLoggedError(c, http.StatusInternalServerError, "failed to load clone runtime status", "hydrate clone runtime status for summary", err)
 		return
@@ -182,7 +182,7 @@ func (h *PodsHandler) ListCatalogCloneSummaries(c *gin.Context) {
 			ID:       row.ID,
 			PodID:    row.PodID,
 			ClonedAt: pgTime(row.CreatedAt),
-			Status:   statusByClone[row.ID],
+			Status:   runtimeByClone[row.ID].status,
 			QuestionSummary: newPodQuestionSummaryResponse(
 				row.QuestionTotal,
 				row.QuestionAnswered,
@@ -275,7 +275,7 @@ func (h *PodsHandler) CloneCatalogPod(c *gin.Context) {
 		return
 	}
 
-	response, err := h.hydrateClonedPod(c.Request.Context(), q, principalID, clone)
+	response, err := h.hydrateClonedPod(c.Request.Context(), q, clone)
 	if err != nil {
 		progress.Fail("failed to load cloned pod details")
 		httpx.WriteLoggedError(c, http.StatusInternalServerError, "failed to load cloned pod details", "hydrate cloned pod after clone", err)
@@ -330,7 +330,7 @@ func (h *PodsHandler) RecloneClonedPod(c *gin.Context) {
 		return
 	}
 
-	response, err := h.hydrateClonedPod(c.Request.Context(), q, principalID, clone)
+	response, err := h.hydrateClonedPod(c.Request.Context(), q, clone)
 	if err != nil {
 		progress.Fail("failed to load cloned pod details")
 		httpx.WriteLoggedError(c, http.StatusInternalServerError, "failed to load cloned pod details", "hydrate cloned pod after reclone", err)

@@ -100,7 +100,7 @@ func (c *Client) MovePoolMembers(ctx context.Context, poolID string, vmids []str
 
 func (c *Client) CountPoolGuests(ctx context.Context, poolID string) (int32, error) {
 	if poolID == "" {
-		return 0, errors.New("a native pool is required for guest quotas")
+		return 0, errors.New("a Proxmox pool is required for guest quotas")
 	}
 	var response apiResponse[[]struct {
 		Members []struct {

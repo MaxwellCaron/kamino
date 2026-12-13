@@ -24,13 +24,6 @@ const (
 	InventoryPermissionEditVMHardware    InventoryPermission = "editVmHardware"
 )
 
-type InventoryPermissionTargetKind string
-
-const (
-	InventoryPermissionTargetKindFolder InventoryPermissionTargetKind = "folder"
-	InventoryPermissionTargetKindVM     InventoryPermissionTargetKind = "vm"
-)
-
 type Mask int64
 
 const (
@@ -53,222 +46,33 @@ const (
 	ViewSnapshots
 )
 
-type InventoryPermissionDefinition struct {
-	Key            InventoryPermission             `json:"key"`
-	Label          string                          `json:"label"`
-	Description    string                          `json:"description"`
-	SectionKey     string                          `json:"section_key"`
-	SectionLabel   string                          `json:"section_label"`
-	SectionOrder   int                             `json:"section_order"`
-	Order          int                             `json:"order"`
-	Bit            Mask                            `json:"bit"`
-	AppliesToKinds []InventoryPermissionTargetKind `json:"applies_to_kinds"`
-}
-
-var inventoryPermissionDefinitions = []InventoryPermissionDefinition{
-	{
-		Key:            InventoryPermissionView,
-		Label:          "View",
-		Description:    "Show inventory items covered by this rule in tree and details views.",
-		SectionKey:     "general",
-		SectionLabel:   "General",
-		SectionOrder:   0,
-		Order:          0,
-		Bit:            View,
-		AppliesToKinds: []InventoryPermissionTargetKind{InventoryPermissionTargetKindFolder, InventoryPermissionTargetKindVM},
-	},
-	{
-		Key:            InventoryPermissionManagePermissions,
-		Label:          "Manage Permissions",
-		Description:    "Edit direct ACL overrides for items covered by this rule.",
-		SectionKey:     "general",
-		SectionLabel:   "General",
-		SectionOrder:   0,
-		Order:          1,
-		Bit:            ManagePermissions,
-		AppliesToKinds: []InventoryPermissionTargetKind{InventoryPermissionTargetKindFolder, InventoryPermissionTargetKindVM},
-	},
-	{
-		Key:            InventoryPermissionCreateFolder,
-		Label:          "Create Folder",
-		Description:    "Create child folders inside this folder.",
-		SectionKey:     "folder",
-		SectionLabel:   "Folder",
-		SectionOrder:   1,
-		Order:          0,
-		Bit:            CreateFolder,
-		AppliesToKinds: []InventoryPermissionTargetKind{InventoryPermissionTargetKindFolder},
-	},
-	{
-		Key:            InventoryPermissionRenameFolder,
-		Label:          "Rename Folder",
-		Description:    "Rename this folder.",
-		SectionKey:     "folder",
-		SectionLabel:   "Folder",
-		SectionOrder:   1,
-		Order:          1,
-		Bit:            RenameFolder,
-		AppliesToKinds: []InventoryPermissionTargetKind{InventoryPermissionTargetKindFolder},
-	},
-	{
-		Key:            InventoryPermissionDeleteFolder,
-		Label:          "Delete Folder",
-		Description:    "Delete this folder and its subtree.",
-		SectionKey:     "folder",
-		SectionLabel:   "Folder",
-		SectionOrder:   1,
-		Order:          2,
-		Bit:            DeleteFolder,
-		AppliesToKinds: []InventoryPermissionTargetKind{InventoryPermissionTargetKindFolder},
-	},
-	{
-		Key:            InventoryPermissionMoveFolder,
-		Label:          "Move Folder",
-		Description:    "Move this folder within the inventory tree.",
-		SectionKey:     "folder",
-		SectionLabel:   "Folder",
-		SectionOrder:   1,
-		Order:          3,
-		Bit:            MoveFolder,
-		AppliesToKinds: []InventoryPermissionTargetKind{InventoryPermissionTargetKindFolder},
-	},
-	{
-		Key:            InventoryPermissionCreateVM,
-		Label:          "Create VM",
-		Description:    "Create new VMs inside this folder.",
-		SectionKey:     "vm",
-		SectionLabel:   "VM",
-		SectionOrder:   2,
-		Order:          0,
-		Bit:            CreateVM,
-		AppliesToKinds: []InventoryPermissionTargetKind{InventoryPermissionTargetKindFolder},
-	},
-	{
-		Key:            InventoryPermissionEditVMHardware,
-		Label:          "Hardware",
-		Description:    "Edit CPU, memory, disk, firmware, and network hardware for VMs covered by this rule.",
-		SectionKey:     "vm",
-		SectionLabel:   "VM",
-		SectionOrder:   2,
-		Order:          1,
-		Bit:            EditVMHardware,
-		AppliesToKinds: []InventoryPermissionTargetKind{InventoryPermissionTargetKindFolder, InventoryPermissionTargetKindVM},
-	},
-	{
-		Key:            InventoryPermissionRenameVM,
-		Label:          "Rename VM",
-		Description:    "Rename VMs or templates covered by this rule.",
-		SectionKey:     "vm",
-		SectionLabel:   "VM",
-		SectionOrder:   2,
-		Order:          2,
-		Bit:            RenameVM,
-		AppliesToKinds: []InventoryPermissionTargetKind{InventoryPermissionTargetKindFolder, InventoryPermissionTargetKindVM},
-	},
-	{
-		Key:            InventoryPermissionDeleteVM,
-		Label:          "Delete VM",
-		Description:    "Delete VMs or templates covered by this rule. This action is never requestable and always requires explicit allow.",
-		SectionKey:     "vm",
-		SectionLabel:   "VM",
-		SectionOrder:   2,
-		Order:          3,
-		Bit:            DeleteVM,
-		AppliesToKinds: []InventoryPermissionTargetKind{InventoryPermissionTargetKindFolder, InventoryPermissionTargetKindVM},
-	},
-	{
-		Key:            InventoryPermissionMoveVM,
-		Label:          "Move VM",
-		Description:    "Move VMs covered by this rule between folders.",
-		SectionKey:     "vm",
-		SectionLabel:   "VM",
-		SectionOrder:   2,
-		Order:          4,
-		Bit:            MoveVM,
-		AppliesToKinds: []InventoryPermissionTargetKind{InventoryPermissionTargetKindFolder, InventoryPermissionTargetKindVM},
-	},
-	{
-		Key:            InventoryPermissionPowerVM,
-		Label:          "Power VM",
-		Description:    "Start, stop, reboot, and shut down VMs covered by this rule.",
-		SectionKey:     "vm",
-		SectionLabel:   "VM",
-		SectionOrder:   2,
-		Order:          5,
-		Bit:            PowerVM,
-		AppliesToKinds: []InventoryPermissionTargetKind{InventoryPermissionTargetKindFolder, InventoryPermissionTargetKindVM},
-	},
-	{
-		Key:            InventoryPermissionConsoleVM,
-		Label:          "Console VM",
-		Description:    "Open the console for VMs covered by this rule.",
-		SectionKey:     "vm",
-		SectionLabel:   "VM",
-		SectionOrder:   2,
-		Order:          6,
-		Bit:            ConsoleVM,
-		AppliesToKinds: []InventoryPermissionTargetKind{InventoryPermissionTargetKindFolder, InventoryPermissionTargetKindVM},
-	},
-	{
-		Key:            InventoryPermissionCloneVM,
-		Label:          "Clone VM",
-		Description:    "Clone VMs or templates covered by this rule.",
-		SectionKey:     "vm",
-		SectionLabel:   "VM",
-		SectionOrder:   2,
-		Order:          7,
-		Bit:            CloneVM,
-		AppliesToKinds: []InventoryPermissionTargetKind{InventoryPermissionTargetKindFolder, InventoryPermissionTargetKindVM},
-	},
-	{
-		Key:            InventoryPermissionViewSnapshots,
-		Label:          "View Snapshots",
-		Description:    "Browse existing VM snapshots and inspect rollback targets. This permission never creates request-queue actions by itself.",
-		SectionKey:     "vm",
-		SectionLabel:   "VM",
-		SectionOrder:   2,
-		Order:          8,
-		Bit:            ViewSnapshots,
-		AppliesToKinds: []InventoryPermissionTargetKind{InventoryPermissionTargetKindFolder, InventoryPermissionTargetKindVM},
-	},
-	{
-		Key:            InventoryPermissionSnapshotVM,
-		Label:          "Snapshot VM",
-		Description:    "Create or roll back snapshots.",
-		SectionKey:     "vm",
-		SectionLabel:   "VM",
-		SectionOrder:   2,
-		Order:          9,
-		Bit:            SnapshotVM,
-		AppliesToKinds: []InventoryPermissionTargetKind{InventoryPermissionTargetKindFolder, InventoryPermissionTargetKindVM},
-	},
-	{
-		Key:            InventoryPermissionTemplateVM,
-		Label:          "Templatize VM",
-		Description:    "Convert VMs covered by this rule into templates.",
-		SectionKey:     "vm",
-		SectionLabel:   "VM",
-		SectionOrder:   2,
-		Order:          10,
-		Bit:            TemplateVM,
-		AppliesToKinds: []InventoryPermissionTargetKind{InventoryPermissionTargetKindFolder, InventoryPermissionTargetKindVM},
-	},
-}
-
-var FullAccessMask = KnownInventoryPermissionMask()
-
-func KnownInventoryPermissionMask() Mask {
-	var mask Mask
-	for _, definition := range inventoryPermissionDefinitions {
-		mask |= definition.Bit
-	}
-
-	return mask
+var inventoryActions = []struct {
+	key InventoryPermission
+	bit Mask
+}{
+	{InventoryPermissionView, View},
+	{InventoryPermissionManagePermissions, ManagePermissions},
+	{InventoryPermissionCreateFolder, CreateFolder},
+	{InventoryPermissionRenameFolder, RenameFolder},
+	{InventoryPermissionDeleteFolder, DeleteFolder},
+	{InventoryPermissionMoveFolder, MoveFolder},
+	{InventoryPermissionCreateVM, CreateVM},
+	{InventoryPermissionEditVMHardware, EditVMHardware},
+	{InventoryPermissionRenameVM, RenameVM},
+	{InventoryPermissionDeleteVM, DeleteVM},
+	{InventoryPermissionMoveVM, MoveVM},
+	{InventoryPermissionPowerVM, PowerVM},
+	{InventoryPermissionConsoleVM, ConsoleVM},
+	{InventoryPermissionCloneVM, CloneVM},
+	{InventoryPermissionViewSnapshots, ViewSnapshots},
+	{InventoryPermissionSnapshotVM, SnapshotVM},
+	{InventoryPermissionTemplateVM, TemplateVM},
+	{"rollbackSnapshotVm", RollbackSnapshotVM},
+	{"migrateVm", MigrateVM},
 }
 
 type EffectivePermissions struct {
 	AllowedMask Mask `json:"allowed_mask"`
-	DeniedMask  Mask `json:"denied_mask"`
 }
 
 func (m Mask) Has(required Mask) bool {
@@ -277,16 +81,10 @@ func (m Mask) Has(required Mask) bool {
 
 func (p EffectivePermissions) Actions() []InventoryPermission {
 	actions := []InventoryPermission{}
-	for _, def := range inventoryPermissionDefinitions {
-		if p.Has(def.Bit) {
-			actions = append(actions, def.Key)
+	for _, def := range inventoryActions {
+		if p.Has(def.bit) {
+			actions = append(actions, def.key)
 		}
-	}
-	if p.Has(RollbackSnapshotVM) {
-		actions = append(actions, "rollbackSnapshotVm")
-	}
-	if p.Has(MigrateVM) {
-		actions = append(actions, "migrateVm")
 	}
 	return actions
 }

@@ -5,7 +5,6 @@ import (
 	"errors"
 
 	"github.com/MaxwellCaron/kamino/database"
-	"github.com/MaxwellCaron/kamino/internal/proxmox"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -55,52 +54,20 @@ func (s *Service) EnsureFolderHasVMCapacity(ctx context.Context, folderID uuid.U
 		return nil
 	}
 
-	if s.Native != nil && proxmox.SessionCacheKey(ctx) != "" {
-		if err := s.Native.EnsureFolder(ctx, folderID); err != nil {
-			return err
-		}
-		item, err := s.Native.Resolve(ctx, folderID)
-		if err != nil {
-			return err
-		}
-		if item.EffectiveVmLimit <= 0 {
-			return nil
-		}
-		count, err := s.Native.PoolGuestCount(ctx, item.PoolID)
-		if err != nil {
-			return err
-		}
-		if count+addedVMCount > item.EffectiveVmLimit {
-			return ErrInventoryFolderLimitExceeded
-		}
-		return nil
-	}
-	rows, err := database.New(s.db).GetAllInventoryItems(ctx)
+	item, err := s.Resources.Resolve(ctx, folderID)
 	if err != nil {
 		return err
 	}
-
-	var item database.GetAllInventoryItemsRow
-	found := false
-	for _, row := range rows {
-		if row.ID == folderID {
-			item = row
-			found = true
-			break
-		}
+	if item.EffectiveVmLimit <= 0 {
+		return nil
 	}
-
-	if !found {
-		return ErrInventoryFolderNotFound
+	count, err := s.Resources.PoolGuestCount(ctx, item.PoolID)
+	if err != nil {
+		return err
 	}
-	if item.Kind != database.InventoryItemKindFolder {
-		return ErrInventoryItemNotFolder
-	}
-
-	if item.EffectiveVmLimit > 0 && item.VmCount+addedVMCount > item.EffectiveVmLimit {
+	if count+addedVMCount > item.EffectiveVmLimit {
 		return ErrInventoryFolderLimitExceeded
 	}
-
 	return nil
 }
 
@@ -114,17 +81,12 @@ func (s *Service) ReserveFolderVMCapacity(ctx context.Context, folderID uuid.UUI
 		return nil, nil
 	}
 
-	native := s.Native != nil && proxmox.SessionCacheKey(ctx) != ""
-	poolID := ""
-	if native {
-		item, err := s.Native.Resolve(ctx, folderID)
-		if err != nil {
-			return nil, err
-		}
-		poolID = item.PoolID
-		if err := s.Native.EnsureFolder(ctx, folderID); err != nil {
-			return nil, err
-		}
+	target, err := s.Resources.Resolve(ctx, folderID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.Resources.EnsureFolder(ctx, folderID); err != nil {
+		return nil, err
 	}
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
@@ -145,26 +107,16 @@ func (s *Service) ReserveFolderVMCapacity(ctx context.Context, folderID uuid.UUI
 		return nil, ErrInventoryItemNotFolder
 	}
 
-	var effectiveLimit int32
-	if native {
-		effectiveLimit, err = q.NativeFolderEffectiveLimit(ctx, poolID)
-	} else {
-		err = tx.QueryRow(ctx, `SELECT COALESCE(inventory_folder_effective_vm_limit($1), 0)::INTEGER`, folderID).Scan(&effectiveLimit)
-	}
+	effectiveLimit, err := q.EffectivePoolVMLimit(ctx, target.PoolID)
 	if err != nil {
 		return nil, err
 	}
-
 	var currentCount int32
-	if native {
-		if effectiveLimit > 0 {
-			currentCount, err = s.Native.PoolGuestCount(ctx, poolID)
+	if effectiveLimit > 0 {
+		currentCount, err = s.Resources.PoolGuestCount(ctx, target.PoolID)
+		if err != nil {
+			return nil, err
 		}
-	} else {
-		err = tx.QueryRow(ctx, `SELECT inventory_folder_vm_count($1, NULL)::INTEGER`, folderID).Scan(&currentCount)
-	}
-	if err != nil {
-		return nil, err
 	}
 
 	reserved, err := q.SumActiveFolderVMCapacityReservations(ctx, folderID)

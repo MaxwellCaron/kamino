@@ -146,7 +146,6 @@ function makeInventoryItem(node: ApiTreeNode): ApiInventoryItem {
     kind: node.kind,
     name: node.name,
     description: node.description,
-    inherit_permissions: true,
     permissions: node.permissions,
     vm: node.vm,
   }

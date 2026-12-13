@@ -8,20 +8,20 @@ import (
 	"strings"
 
 	"github.com/MaxwellCaron/kamino/database"
+	"github.com/MaxwellCaron/kamino/internal/proxmox"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
 
 type FolderDeletionVM struct {
-	InventoryItemID   uuid.UUID
-	Node              string
-	VMID              int32
-	GuestType         string
-	UpstreamUUID      uuid.UUID
-	ObservedPool      string
-	ObservationStatus string
-	Name              string
-	IsTemplate        bool
+	InventoryItemID uuid.UUID
+	Node            string
+	VMID            int32
+	GuestType       string
+	UpstreamUUID    uuid.UUID
+	ObservedPool    string
+	Name            string
+	IsTemplate      bool
 }
 
 type FolderDeletionPlan struct {
@@ -64,77 +64,39 @@ func toDeletionBlockersExceptPublishedPod(rows []database.ListInventoryDeletionB
 	return blockers
 }
 
-// buildFolderDeletionPlan walks id's subtree into VM and pool deletion targets, deepest pools first.
-func buildFolderDeletionPlan(
-	rows []database.GetAllInventoryItemsRow,
-	blockers []deletionBlocker,
-	id uuid.UUID,
-) (FolderDeletionPlan, error) {
-	itemsByID := make(map[uuid.UUID]database.GetAllInventoryItemsRow, len(rows))
-	childrenByParent := make(map[uuid.UUID][]uuid.UUID, len(rows))
-	for _, row := range rows {
-		itemsByID[row.ID] = row
-		if row.ParentID != nil {
-			childrenByParent[*row.ParentID] = append(childrenByParent[*row.ParentID], row.ID)
-		}
-	}
-
-	item, ok := itemsByID[id]
-	if !ok {
-		return FolderDeletionPlan{}, ErrInventoryFolderNotFound
-	}
-	if item.Kind != database.InventoryItemKindFolder {
-		return FolderDeletionPlan{}, ErrInventoryItemNotFolder
-	}
-	if isManagedRootFolder(item.ParentID) {
-		return FolderDeletionPlan{}, ErrInventoryReservedFolder
-	}
-
+func buildFolderDeletionPlan(rows []database.ListDeletionReferencesRow, blockers []deletionBlocker, id uuid.UUID) (FolderDeletionPlan, error) {
 	if err := blockedError(blockers); err != nil {
 		return FolderDeletionPlan{}, err
 	}
-
 	var plan FolderDeletionPlan
-	var walk func(uuid.UUID) error
-	walk = func(itemID uuid.UUID) error {
-		current := itemsByID[itemID]
-		if current.Kind == database.InventoryItemKindFolder {
-			if current.OwnsProxmoxPool && current.ProxmoxPoolID != nil {
-				plan.ProxmoxPools = append(plan.ProxmoxPools, *current.ProxmoxPoolID)
+	found := false
+	for _, r := range rows {
+		if r.ID == id {
+			found = true
+			if r.Kind != database.InventoryItemKindFolder {
+				return FolderDeletionPlan{}, ErrInventoryItemNotFolder
 			}
-			for _, childID := range childrenByParent[itemID] {
-				if err := walk(childID); err != nil {
-					return err
-				}
+			if r.PoolPath == "" {
+				return FolderDeletionPlan{}, ErrInventoryReservedFolder
 			}
-			return nil
 		}
-
-		isTemplate := current.IsTemplate != nil && *current.IsTemplate
-		guestType := "qemu"
-		if current.GuestType != nil {
-			guestType = *current.GuestType
+		if r.Kind == database.InventoryItemKindFolder {
+			if r.Owned {
+				plan.ProxmoxPools = append(plan.ProxmoxPools, r.PoolPath)
+			}
+			continue
 		}
-		if current.Node == nil || current.Vmid == nil || current.UpstreamUuid == nil || current.ObservedPoolID == nil || current.ObservationStatus == nil {
-			return fmt.Errorf("cannot verify the Proxmox mapping for %q", current.Name)
+		if r.UpstreamUuid == nil || r.Node == nil || r.Vmid == nil || r.GuestType == nil || proxmox.IsVMIDOnlyIdentity(int(*r.Vmid), *r.UpstreamUuid) {
+			return FolderDeletionPlan{}, fmt.Errorf("missing guest identity for %q", r.Name)
 		}
-		plan.ProxmoxVMs = append(plan.ProxmoxVMs, FolderDeletionVM{
-			InventoryItemID: current.ID,
-			UpstreamUUID:    *current.UpstreamUuid, ObservedPool: *current.ObservedPoolID, ObservationStatus: *current.ObservationStatus,
-			Node:       *current.Node,
-			VMID:       *current.Vmid,
-			GuestType:  guestType,
-			Name:       current.Name,
-			IsTemplate: isTemplate,
-		})
-		return nil
+		plan.ProxmoxVMs = append(plan.ProxmoxVMs, FolderDeletionVM{InventoryItemID: r.ID,
+			Node: *r.Node, VMID: *r.Vmid, GuestType: *r.GuestType, UpstreamUUID: *r.UpstreamUuid,
+			ObservedPool: r.PoolPath, Name: r.Name})
 	}
-
-	if err := walk(id); err != nil {
-		return FolderDeletionPlan{}, err
+	if !found {
+		return FolderDeletionPlan{}, ErrInventoryFolderNotFound
 	}
 	sortPoolPathsDeepestFirst(plan.ProxmoxPools)
-
 	return plan, nil
 }
 
@@ -152,7 +114,7 @@ func sortPoolPathsDeepestFirst(poolIDs []string) {
 func (s *Service) BuildFolderDeletionPlan(ctx context.Context, id uuid.UUID) (FolderDeletionPlan, error) {
 	q := database.New(s.db)
 
-	rows, err := q.GetAllInventoryItems(ctx)
+	rows, err := q.ListDeletionReferences(ctx, id)
 	if err != nil {
 		return FolderDeletionPlan{}, err
 	}
@@ -174,7 +136,7 @@ func (s *Service) BuildPublishedPodFolderDeletionPlan(
 ) (FolderDeletionPlan, error) {
 	q := database.New(tx)
 
-	rows, err := q.GetAllInventoryItems(ctx)
+	rows, err := q.ListDeletionReferences(ctx, folderID)
 	if err != nil {
 		return FolderDeletionPlan{}, err
 	}
@@ -217,11 +179,11 @@ func (s *Service) DeleteFolder(ctx context.Context, id uuid.UUID) error {
 	if item.Kind != database.InventoryItemKindFolder {
 		return ErrInventoryItemNotFolder
 	}
-	if isManagedRootFolder(item.ParentID) {
+	if item.PoolPath == "" {
 		return ErrInventoryReservedFolder
 	}
 
-	if err := q.DeleteInventoryItem(ctx, id); err != nil {
+	if err := q.DeleteFolderReferences(ctx, id); err != nil {
 		return err
 	}
 

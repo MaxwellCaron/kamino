@@ -177,7 +177,7 @@ export const applicationPages = [
       "audit",
     ],
     description:
-      "Review realm identities, pod roles, native permissions, and audit history.",
+      "Review realm identities, pod roles, Proxmox permissions, and audit history.",
   },
 ] as const
 

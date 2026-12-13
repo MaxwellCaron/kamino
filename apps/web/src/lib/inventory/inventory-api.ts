@@ -1,5 +1,5 @@
 import type { ApiInventoryItem, ApiTreeNode } from "./inventory-types"
-import type { NativeAcl, NativeAclEdit } from "./native-acl"
+import type { InventoryAcl, InventoryAclEdit } from "./acl"
 import { apiJson, apiVoid } from "@/lib/api/api-json"
 import { inventoryTreeFixtureVmCount } from "./dev/inventory-tree-fixture-config"
 import { shouldRetryApiQuery } from "@/lib/api/api-error"
@@ -58,8 +58,8 @@ export function seedInventoryItemCache(
 export function inventoryAclQueryOptions(itemId: string) {
   return {
     queryKey: ["inventory", itemId, "acl"] as const,
-    queryFn: (): Promise<NativeAcl> =>
-      apiJson<NativeAcl>(
+    queryFn: (): Promise<InventoryAcl> =>
+      apiJson<InventoryAcl>(
         `/api/v1/inventory/items/${itemId}/acl`,
         "fetch inventory ACL"
       ),
@@ -84,7 +84,7 @@ export async function updateInventoryAcl({
   edit,
 }: {
   itemId: string
-  edit: NativeAclEdit
+  edit: InventoryAclEdit
 }): Promise<void> {
   await apiVoid(
     `/api/v1/inventory/items/${itemId}/acl`,

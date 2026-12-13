@@ -60,7 +60,7 @@ import { apiUrl } from "@/lib/api/api-url"
 import { downloadSpiceConfig } from "@/lib/vms/vm-console-api"
 import { getDownloadSpiceConfigToastOptions } from "@/lib/vms/vm-toasts"
 import { showSingleMutationToast } from "@/components/feedback/mutation-progress-toast"
-import { supportsNativeSpice } from "@/lib/vms/vm-console-utils"
+import { supportsSpiceDownload } from "@/lib/vms/vm-console-utils"
 import { useQuery } from "@tanstack/react-query"
 import { vmOverviewQueryOptions } from "@/lib/vms/vm-api"
 
@@ -249,7 +249,7 @@ export function VncConsole({
     ...vmOverviewQueryOptions(itemId),
     enabled: Boolean(itemId) && guestType === "qemu",
   })
-  const showSpiceDownload = supportsNativeSpice(guestType, overview?.display)
+  const showSpiceDownload = supportsSpiceDownload(guestType, overview?.display)
 
   useEffect(() => {
     if (powerStatus === "running" && itemId) {
@@ -415,7 +415,7 @@ export function VncConsole({
         </CardTitle>
         <CardDescription>
           {showSpiceDownload
-            ? "Connect to this VM's console in Kamino or open it in a native SPICE client."
+            ? "Connect to this VM's console in Kamino or open it in a desktop SPICE client."
             : "Connect to this VM's console in Kamino."}
         </CardDescription>
 

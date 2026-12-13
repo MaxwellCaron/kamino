@@ -87,7 +87,7 @@ func (h *PodsHandler) cloneTemplateIntoPod(
 	}
 
 	if spec.Hardware != nil {
-		if err := h.applyCloneHardware(ctx, targetNode, clone.VMID, clone.InventoryItemID, *spec.Hardware); err != nil {
+		if err := h.applyCloneHardware(ctx, targetNode, clone.VMID, *spec.Hardware); err != nil {
 			return createPodVMResult{}, &httpx.RequestError{
 				Status:      http.StatusUnprocessableEntity,
 				UserMessage: err.Error(),
@@ -137,7 +137,6 @@ func (h *PodsHandler) applyCloneHardware(
 	ctx context.Context,
 	node string,
 	vmid int,
-	itemID uuid.UUID,
 	hardware podCloneHardware,
 ) error {
 	config, err := h.PX.GetVMHardwareConfig(ctx, node, vmid)
@@ -159,5 +158,6 @@ func (h *PodsHandler) applyCloneHardware(
 		return err
 	}
 
-	return h.Importer.RefreshVM(ctx, itemID)
+	h.Service.Resources.Invalidate()
+	return nil
 }

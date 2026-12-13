@@ -27,12 +27,15 @@ func unconfirmedVMStatuses(expected map[int]string, statuses map[int]string) []i
 
 func clonedPodRuntimeStatus(statuses []string) string {
 	if len(statuses) == 0 {
-		return "partial"
+		return "unavailable"
 	}
 
 	allRunning := true
 	allStopped := true
 	for _, status := range statuses {
+		if status == "unavailable" {
+			return "unavailable"
+		}
 		allRunning = allRunning && status == "running"
 		allStopped = allStopped && status == "stopped"
 	}

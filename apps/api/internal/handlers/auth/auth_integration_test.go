@@ -69,8 +69,7 @@ func TestRealmLoginChallengeAndSessionRotation(t *testing.T) {
 	}
 	sessions := auth.NewSessionManager(pool)
 	dir := proxmoxprincipals.NewService(pool, px)
-	authz := authorization.NewService(pool, nil)
-	authz.RealmMembership = dir.Membership
+	authz := authorization.NewService(pool, nil, nil, dir.Membership)
 	h := &AuthHandler{Auth: jwt, Sessions: sessions, PX: px, DefaultRealm: "pve", Directory: dir, Authz: authz}
 	r := gin.New()
 	r.POST("/login", h.Login)

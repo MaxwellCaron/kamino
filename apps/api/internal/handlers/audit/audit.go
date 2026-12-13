@@ -71,8 +71,8 @@ func buildActionEventResponse(row database.ListActionEventsPaginatedRow) actionE
 	if row.InventoryItemName != "" {
 		item.InventoryItemName = &row.InventoryItemName
 	}
-	if row.InventoryItemParentID != nil {
-		item.InventoryItemParentID = new(row.InventoryItemParentID.String())
+	if row.InventoryItemParentID != "" {
+		item.InventoryItemParentID = &row.InventoryItemParentID
 	}
 	if row.InventoryItemParentName != "" {
 		item.InventoryItemParentName = &row.InventoryItemParentName

@@ -51,7 +51,7 @@ type Runtime interface {
 }
 
 type store interface {
-	GetPersonalPodByUser(ctx context.Context, userPrincipalID uuid.UUID) (database.PersonalPods, error)
+	GetPersonalPodByUser(ctx context.Context, userPrincipalID uuid.UUID) (database.GetPersonalPodByUserRow, error)
 	GetActivePersonalPodOwner(ctx context.Context, id uuid.UUID) (database.GetActivePersonalPodOwnerRow, error)
 	InsertPersonalPod(ctx context.Context, params database.InsertPersonalPodParams) (database.InsertPersonalPodRow, error)
 }
@@ -261,7 +261,7 @@ type pgStore struct {
 	pool *pgxpool.Pool
 }
 
-func (s pgStore) GetPersonalPodByUser(ctx context.Context, userPrincipalID uuid.UUID) (database.PersonalPods, error) {
+func (s pgStore) GetPersonalPodByUser(ctx context.Context, userPrincipalID uuid.UUID) (database.GetPersonalPodByUserRow, error) {
 	return database.New(s.pool).GetPersonalPodByUser(ctx, userPrincipalID)
 }
 
@@ -279,23 +279,7 @@ func (s pgStore) InsertPersonalPod(
 		q := database.New(tx)
 		var err error
 		row, err = q.InsertPersonalPod(ctx, params)
-		if err != nil {
-			return err
-		}
-
-		// PostgreSQL cannot reliably update a row inserted by a sibling data-modifying CTE.
-		linkedRows, err := q.LinkPersonalPodNetworkAllocation(ctx, database.LinkPersonalPodNetworkAllocationParams{
-			PersonalPodID: &row.ID,
-			AllocationID:  row.AllocationID,
-			FolderID:      row.FolderID,
-		})
-		if err != nil {
-			return fmt.Errorf("link personal pod network allocation: %w", err)
-		}
-		if linkedRows != 1 {
-			return fmt.Errorf("linked %d personal pod network allocations", linkedRows)
-		}
-		return nil
+		return err
 	})
 	return row, err
 }

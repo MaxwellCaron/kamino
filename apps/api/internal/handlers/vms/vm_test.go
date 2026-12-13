@@ -132,7 +132,7 @@ func (f *fakeVMAuthz) ResolveVMItems(
 	return result, nil
 }
 
-func (f *fakeVMAuthz) FilterVisibleStatuses(ctx context.Context, principalID uuid.UUID, statuses map[int]string) (map[int]string, error) {
+func (f *fakeVMAuthz) VisibleStatuses(ctx context.Context) (map[int]string, error) {
 	return f.filterStatuses, f.filterStatusesErr
 }
 

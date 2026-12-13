@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/MaxwellCaron/kamino/database"
@@ -14,8 +15,8 @@ import (
 	"github.com/MaxwellCaron/kamino/internal/handlers/httpx"
 	"github.com/MaxwellCaron/kamino/internal/inventory"
 	"github.com/MaxwellCaron/kamino/internal/inventoryops"
-	"github.com/MaxwellCaron/kamino/internal/nativeinventory"
 	"github.com/MaxwellCaron/kamino/internal/proxmox"
+	"github.com/MaxwellCaron/kamino/internal/proxmoxinventory"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -50,11 +51,11 @@ func beginPodOperation(ctx context.Context, q *database.Queries, kind, scope str
 // Record the external path before submission so an interrupted provider call can be reviewed
 // even if the pool was created before Kamino recorded its folder reference.
 func (h *PodsHandler) createOperationPool(ctx context.Context, parentID uuid.UUID, name string) (uuid.UUID, *httpx.RequestError) {
-	parent, err := h.Service.Native.Resolve(ctx, parentID)
+	parent, err := h.Service.Resources.Resolve(ctx, parentID)
 	if err != nil {
 		return uuid.Nil, inventoryRequestError(err)
 	}
-	path, err := nativeinventory.PoolPath(parent, name)
+	path, err := proxmoxinventory.PoolPath(parent, name)
 	if err != nil {
 		return uuid.Nil, inventoryRequestError(err)
 	}
@@ -97,7 +98,7 @@ type podOperationReview struct {
 
 // A successful clone task establishes that a clone was created, but only the
 // expected UUID establishes that the VM currently occupying its VMID belongs to it.
-func (h *PodsHandler) observeOperationVM(ctx context.Context, vm database.PodOperationVms) string {
+func (h *PodsHandler) observeOperationVM(ctx context.Context, vm database.PodOperationVms, guests func() (map[int]proxmox.VM, error)) string {
 	task := "Task outcome unconfirmed"
 	if vm.TaskUpid != "" {
 		if s, err := h.PX.GetTaskStatus(ctx, vm.TaskNode, vm.TaskUpid); err == nil {
@@ -107,14 +108,26 @@ func (h *PodsHandler) observeOperationVM(ctx context.Context, vm database.PodOpe
 			}
 		}
 	}
-	_, err := proxmox.VerifyVMIdentity(ctx, h.PX, proxmox.GuestType(vm.GuestType), vm.Node, int(vm.Vmid), vm.ExpectedUuid)
+	visible, err := guests()
+	if err != nil {
+		return task + ", VM location unconfirmed"
+	}
+	live, ok := visible[int(vm.Vmid)]
+	if !ok {
+		if present, err := h.PX.ClusterHasVMID(ctx, int(vm.Vmid)); err == nil && !present {
+			return task + ", VM absent from cluster"
+		}
+		return task + ", VM location unconfirmed"
+	}
+	if live.Type != vm.GuestType {
+		return task + ", VM identity differs"
+	}
+	_, err = proxmox.VerifyVMIdentity(ctx, h.PX, proxmox.GuestType(vm.GuestType), live.Node, int(vm.Vmid), vm.ExpectedUuid)
 	switch {
 	case err == nil:
-		return task + ", expected VM present"
+		return task + ", expected VM present on " + live.Node
 	case errors.Is(err, proxmox.ErrVMIdentityMismatch):
 		return task + ", VM identity differs"
-	case proxmox.IsMissingGuestConfig(err, proxmox.GuestType(vm.GuestType), vm.Node, int(vm.Vmid)):
-		return task + ", VM absent on recorded node"
 	default:
 		return task + ", VM identity unconfirmed"
 	}
@@ -126,6 +139,17 @@ func (h *PodsHandler) loadPodReviews(ctx context.Context) ([]podOperationReview,
 	if err != nil {
 		return nil, err
 	}
+	guests := sync.OnceValues(func() (map[int]proxmox.VM, error) {
+		list, err := h.PX.GetVMs(ctx)
+		if err != nil {
+			return nil, err
+		}
+		byID := make(map[int]proxmox.VM, len(list))
+		for _, guest := range list {
+			byID[guest.VMID] = guest
+		}
+		return byID, nil
+	})
 	reviews := make([]podOperationReview, 0, len(rows))
 	for _, row := range rows {
 		vms, err := q.ListPodOperationVMs(ctx, row.ID)
@@ -136,7 +160,7 @@ func (h *PodsHandler) loadPodReviews(ctx context.Context) ([]podOperationReview,
 			vms = []database.PodOperationVms{}
 		}
 		for i, vm := range vms {
-			vms[i].Observation = h.observeOperationVM(ctx, vm)
+			vms[i].Observation = h.observeOperationVM(ctx, vm, guests)
 			if err := q.ObservePodOperationVM(ctx, database.ObservePodOperationVMParams{OperationID: row.ID, Vmid: vm.Vmid, Observation: vms[i].Observation}); err != nil {
 				return nil, err
 			}
@@ -224,21 +248,39 @@ func (h *PodsHandler) deletePodVMByInventory(ctx context.Context, itemID uuid.UU
 	if err != nil {
 		return err
 	}
-	if vm.ObservationStatus != "present" {
-		return fmt.Errorf("VM %d needs an identity check in inventory", vm.Vmid)
+	snapshot, err := h.Service.Resources.Current(ctx)
+	if err != nil {
+		return err
 	}
-	if _, err := proxmox.VerifyVMIdentity(ctx, h.PX, proxmox.GuestType(vm.GuestType), vm.Node, int(vm.Vmid), vm.UpstreamUuid); err != nil {
+	item, err := snapshot.Item(itemID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		exists, err := h.PX.ClusterHasVMID(ctx, int(vm.Vmid))
+		if err != nil {
+			return err
+		}
+		if !exists {
+			return nil
+		}
+		return fmt.Errorf("VM %d exists outside the visible pod inventory", vm.Vmid)
+	}
+	if err != nil {
+		return err
+	}
+	if item.Vmid == nil || *item.Vmid != vm.Vmid || item.PoolID != vm.PoolPath || *item.GuestType != vm.GuestType || proxmox.IsVMIDOnlyIdentity(int(vm.Vmid), vm.UpstreamUuid) {
+		return fmt.Errorf("VM %d placement or identity needs review before deletion", vm.Vmid)
+	}
+	if _, err := proxmox.VerifyVMIdentity(ctx, h.PX, proxmox.GuestType(*item.GuestType), *item.Node, int(vm.Vmid), vm.UpstreamUuid); err != nil {
 		return err
 	}
 	// Compensating a just-created template uses its existing clone checkpoint.
 	if err := q.RecordPodOperationVM(ctx, database.RecordPodOperationVMParams{
 		OperationID: podOperationID(ctx), ExpectedUuid: vm.UpstreamUuid, SourceItemID: itemID,
-		Action: "delete", GuestType: vm.GuestType, Node: vm.Node, Vmid: vm.Vmid, Name: name,
+		Action: "delete", GuestType: *item.GuestType, Node: *item.Node, Vmid: vm.Vmid, Name: name,
 	}); err != nil {
 		return err
 	}
 	ctx = h.withPodVMTask(ctx, vm.Vmid, "Delete VM")
-	return h.deleteClonedPodProxmoxVM(ctx, vm.Node, int(vm.Vmid))
+	return h.deleteClonedPodProxmoxVM(ctx, *item.Node, int(vm.Vmid))
 }
 
 func (h *PodsHandler) beginCatalogClone(ctx context.Context, pod publishedPodBase, owner uuid.UUID) (context.Context, *httpx.RequestError) {

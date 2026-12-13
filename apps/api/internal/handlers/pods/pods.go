@@ -19,7 +19,6 @@ import (
 	"github.com/MaxwellCaron/kamino/internal/podnetwork"
 	"github.com/MaxwellCaron/kamino/internal/podprogress"
 	"github.com/MaxwellCaron/kamino/internal/proxmox"
-	"github.com/MaxwellCaron/kamino/internal/proxmoxsync"
 	"github.com/MaxwellCaron/kamino/internal/vmactions"
 	"github.com/MaxwellCaron/kamino/internal/vmidalloc"
 	"github.com/google/uuid"
@@ -34,7 +33,6 @@ type PodRouterCloneConfig struct {
 type PodsHandler struct {
 	Progress                        podprogress.Tracker
 	PX                              *proxmox.Client
-	Importer                        *proxmoxsync.InventoryImporter
 	Service                         *inventory.Service
 	Authz                           *authorization.Service
 	DB                              *pgxpool.Pool
@@ -77,9 +75,9 @@ type publishedPodPrincipalResponse struct {
 type publishedPodVMResponse struct {
 	ID         uuid.UUID `json:"id"`
 	Name       string    `json:"name"`
-	CPUCount   int32     `json:"cpuCount"`
-	MemoryGB   int32     `json:"memoryGb"`
-	StorageGB  int32     `json:"storageGb"`
+	CPUCount   *int32    `json:"cpuCount"`
+	MemoryGB   *int32    `json:"memoryGb"`
+	StorageGB  *int32    `json:"storageGb"`
 	IsRouter   bool      `json:"is_router,omitempty"`
 	SegmentKey *string   `json:"segment_key,omitempty"`
 	HostOctet  *int32    `json:"host_octet,omitempty"`

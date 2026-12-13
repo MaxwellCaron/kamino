@@ -318,7 +318,7 @@ func (h *PodsHandler) deleteExistingClonedPodVMs(
 	q *database.Queries,
 	cloneID uuid.UUID,
 ) *httpx.RequestError {
-	rows, err := q.ListClonedPodVMs(ctx, cloneID)
+	rows, err := q.ListClonedPodVMs(ctx, []uuid.UUID{cloneID})
 	if err != nil {
 		return &httpx.RequestError{
 			Status:      http.StatusInternalServerError,
@@ -329,13 +329,19 @@ func (h *PodsHandler) deleteExistingClonedPodVMs(
 	}
 
 	for _, row := range rows {
-		if err := h.Service.EnsureInventorySubtreeDeletable(ctx, row.InventoryItemID); err != nil {
+		if row.InventoryItemID == nil {
+			continue
+		}
+		if err := h.Service.EnsureInventorySubtreeDeletable(ctx, *row.InventoryItemID); err != nil {
 			return inventoryRequestError(err)
 		}
 	}
 
 	for _, row := range rows {
-		if err := h.deletePodVMByInventory(ctx, row.InventoryItemID, row.Name); err != nil {
+		if row.InventoryItemID == nil {
+			continue
+		}
+		if err := h.deletePodVMByInventory(ctx, *row.InventoryItemID, row.Name); err != nil {
 			return &httpx.RequestError{
 				Status:      http.StatusBadGateway,
 				UserMessage: "failed to delete cloned pod virtual machine",
@@ -343,7 +349,7 @@ func (h *PodsHandler) deleteExistingClonedPodVMs(
 				Err:         err,
 			}
 		}
-		if err := h.Service.DeleteInventoryVM(ctx, row.InventoryItemID); err != nil {
+		if err := h.Service.DeleteInventoryVM(ctx, *row.InventoryItemID); err != nil {
 			return inventoryRequestError(err)
 		}
 	}

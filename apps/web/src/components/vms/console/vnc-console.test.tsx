@@ -476,7 +476,7 @@ describe("VncConsole", () => {
     expect(screen.queryByTestId("vnc-screen")).not.toBeInTheDocument()
   })
 
-  it("hides SPICE download when the guest does not support native SPICE", async () => {
+  it("hides SPICE download when the guest does not support SPICE", async () => {
     mockOverviewQuery("std")
 
     renderConsole()

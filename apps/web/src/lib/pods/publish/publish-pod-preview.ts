@@ -73,7 +73,9 @@ function createPreviewNetwork(
 
 function createPreviewVm(
   vm: PublishPodFormValues["virtual_machines"][number]
-): PodVM {
+): PodVM | null {
+  if (vm.cpuCount == null || vm.memoryGb == null || vm.storageGb == null)
+    return null
   const memoryMb = vm.memoryGb * 1024
   const bytesPerGb = 1024 * 1024 * 1024
 
@@ -109,6 +111,9 @@ export function createPublishPodPreview(
   folder: PublishPodFolder,
   target: PodCloneTarget
 ): ClonedPod {
+  const vms = values.virtual_machines
+    .map(createPreviewVm)
+    .filter((vm) => vm !== null)
   return {
     id: values.id,
     pod_id: values.id,
@@ -119,8 +124,9 @@ export function createPublishPodPreview(
       description: "Preview clone owner",
     },
     cloned_at: new Date().toISOString(),
-    status: "running",
+    status:
+      vms.length === values.virtual_machines.length ? "running" : "unavailable",
     network: createPreviewNetwork(folder, target),
-    vms: values.virtual_machines.map(createPreviewVm),
+    vms,
   }
 }

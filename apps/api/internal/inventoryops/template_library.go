@@ -6,6 +6,7 @@ import (
 	"sort"
 
 	"github.com/MaxwellCaron/kamino/database"
+	"github.com/MaxwellCaron/kamino/internal/proxmoxinventory"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -16,7 +17,7 @@ var ErrTemplateSourceOutOfScope = errors.New("source is not a direct template ch
 
 type TemplateLibraryReader interface {
 	ConfiguredFolderReader
-	GetAllInventoryItems(ctx context.Context) ([]database.GetAllInventoryItemsRow, error)
+	GetAllInventoryItems(ctx context.Context) ([]proxmoxinventory.Row, error)
 }
 
 type TemplateLibraryOption struct {

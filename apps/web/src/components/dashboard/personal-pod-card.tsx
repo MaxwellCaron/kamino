@@ -51,7 +51,11 @@ export function PersonalPodCard({
 
   const cardMeta = existingPersonalPod
     ? {
-        description: PERSONAL_POD_DESCRIPTION,
+        description: !existingPersonalPod.folder_available
+          ? "The personal pod pool is unavailable in Proxmox."
+          : !existingPersonalPod.router_available
+            ? "The router is unavailable in this pool."
+            : PERSONAL_POD_DESCRIPTION,
         footerLabel:
           existingPersonalPod.network.lan_vlan_tag == null
             ? existingPersonalPod.network.vnet
@@ -59,6 +63,7 @@ export function PersonalPodCard({
         action: (
           <Button
             type="button"
+            disabled={!existingPersonalPod.folder_available}
             onClick={() =>
               router.navigate({
                 to: "/inventory/items/$itemId",

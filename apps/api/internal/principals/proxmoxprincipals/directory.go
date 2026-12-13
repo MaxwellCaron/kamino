@@ -2,7 +2,6 @@ package proxmoxprincipals
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"time"
 
@@ -10,29 +9,19 @@ import (
 	"github.com/MaxwellCaron/kamino/internal/principals"
 	"github.com/MaxwellCaron/kamino/internal/proxmox"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 )
-
-func getOrCreateProviderID(ctx context.Context, q *database.Queries) (uuid.UUID, error) {
-	id, err := q.GetPrincipalProviderByType(ctx, database.PrincipalProviderTypeProxmox)
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return id, err
-	}
-	return q.CreatePrincipalProvider(ctx, database.CreatePrincipalProviderParams{ProviderType: database.PrincipalProviderTypeProxmox, Name: "Proxmox"})
-}
 
 // Kamino stores stable references for pod ownership, audience and audit records.
 // Profile fields and visibility on a directory response come from Proxmox.
-func principalReferences(ctx context.Context, q *database.Queries, provider uuid.UUID, kind database.PrincipalType, names []string) (map[string]uuid.UUID, error) {
+func principalReferences(ctx context.Context, q *database.Queries, kind database.PrincipalType, names []string) (map[string]uuid.UUID, error) {
 	result := make(map[string]uuid.UUID, len(names))
 	if len(names) == 0 {
 		return result, nil
 	}
-	if err := q.CreatePrincipalReferences(ctx, database.CreatePrincipalReferencesParams{ProviderID: provider, PrincipalType: kind, Names: names}); err != nil {
+	if err := q.CreatePrincipalReferences(ctx, database.CreatePrincipalReferencesParams{PrincipalType: kind, Names: names}); err != nil {
 		return nil, err
 	}
-	refs, err := q.GetPrincipalReferences(ctx, database.GetPrincipalReferencesParams{ProviderID: provider, PrincipalType: kind, Names: names})
+	refs, err := q.GetPrincipalReferences(ctx, database.GetPrincipalReferencesParams{PrincipalType: kind, Names: names})
 	if err != nil {
 		return nil, err
 	}
@@ -49,17 +38,13 @@ func principalReferences(ctx context.Context, q *database.Queries, provider uuid
 
 func (s *Service) BootstrapGroupReference(ctx context.Context, name string) ([]uuid.UUID, error) {
 	q := database.New(s.db)
-	provider, err := getOrCreateProviderID(ctx, q)
-	if err != nil {
-		return nil, err
-	}
 	if name == "" {
 		return nil, nil
 	}
 	if err := ValidateProxmoxGroupID(name); err != nil {
 		return nil, err
 	}
-	refs, err := principalReferences(ctx, q, provider, database.PrincipalTypeGroup, []string{name})
+	refs, err := principalReferences(ctx, q, database.PrincipalTypeGroup, []string{name})
 	if err != nil {
 		return nil, err
 	}
@@ -78,32 +63,11 @@ func (s *Service) ResolveSessionPrincipal(ctx context.Context, userid string) (u
 	if !userEnabled(user) {
 		return uuid.Nil, principals.ErrInvalidCredentials
 	}
-	tx, err := s.db.Begin(ctx)
-	if err != nil {
-		return uuid.Nil, err
-	}
-	defer tx.Rollback(ctx)
-	q := database.New(tx)
-	provider, err := getOrCreateProviderID(ctx, q)
-	if err != nil {
-		return uuid.Nil, err
-	}
-	id, err := q.UpsertSyncedPrincipal(ctx, database.UpsertSyncedPrincipalParams{ProviderID: provider, PrincipalType: database.PrincipalTypeUser, ExternalID: userid, Name: &userid, FullName: accessUserFullName(user.FirstName, user.LastName), Description: user.Comment, Enabled: true, CreatedAt: pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true}})
-	if err != nil {
-		return uuid.Nil, err
-	}
-	groups, err := principalReferences(ctx, q, provider, database.PrincipalTypeGroup, proxmox.ParseAccessGroups(user.Groups))
-	if err != nil {
-		return uuid.Nil, err
-	}
-	ids := make([]uuid.UUID, 0, len(groups))
-	for _, group := range groups {
-		ids = append(ids, group)
-	}
-	if err := principals.ReplaceStoredUserGroups(ctx, q, id, ids); err != nil {
-		return uuid.Nil, err
-	}
-	return id, tx.Commit(ctx)
+	return database.New(s.db).UpsertSessionPrincipal(ctx, database.UpsertSessionPrincipalParams{
+		PrincipalType: database.PrincipalTypeUser,
+		ExternalID:    userid, Name: &userid,
+		FullName: accessUserFullName(user.FirstName, user.LastName), Description: user.Comment,
+	})
 }
 
 func (s *Service) ListUsers(ctx context.Context) ([]principals.Entry, error) {
@@ -119,11 +83,7 @@ func (s *Service) userRows(ctx context.Context, users []proxmox.AccessUser) ([]p
 	for _, u := range users {
 		names = append(names, u.UserID)
 	}
-	p, err := s.getProviderID(ctx)
-	if err != nil {
-		return nil, err
-	}
-	refs, err := principalReferences(ctx, database.New(s.db), p, database.PrincipalTypeUser, names)
+	refs, err := principalReferences(ctx, database.New(s.db), database.PrincipalTypeUser, names)
 	if err != nil {
 		return nil, err
 	}
@@ -145,11 +105,7 @@ func (s *Service) ListGroups(ctx context.Context) ([]principals.Entry, error) {
 	for _, g := range groups {
 		names = append(names, g.GroupID)
 	}
-	p, err := s.getProviderID(ctx)
-	if err != nil {
-		return nil, err
-	}
-	refs, err := principalReferences(ctx, database.New(s.db), p, database.PrincipalTypeGroup, names)
+	refs, err := principalReferences(ctx, database.New(s.db), database.PrincipalTypeGroup, names)
 	if err != nil {
 		return nil, err
 	}
@@ -201,7 +157,7 @@ func (s *Service) CloneOwnerIDs(ctx context.Context, owner uuid.UUID, creating b
 		if group.GroupID != ref.ExternalID {
 			continue
 		}
-		members, err := q.GetPrincipalReferences(ctx, database.GetPrincipalReferencesParams{ProviderID: ref.ProviderID, PrincipalType: database.PrincipalTypeUser, Names: proxmox.ParseAccessUsers(group.Users)})
+		members, err := q.GetPrincipalReferences(ctx, database.GetPrincipalReferencesParams{PrincipalType: database.PrincipalTypeUser, Names: proxmox.ParseAccessUsers(group.Users)})
 		if err != nil {
 			return nil, err
 		}
@@ -233,7 +189,7 @@ func (s *Service) realmUserMembership(ctx context.Context, ref database.GetPrinc
 		return principals.Membership{}, principals.ErrInvalidCredentials
 	}
 	names := proxmox.ParseAccessGroups(user.Groups)
-	groups, err := database.New(s.db).GetRealmSubjectIDs(ctx, database.GetRealmSubjectIDsParams{ProviderID: ref.ProviderID, GroupNames: names})
+	groups, err := database.New(s.db).GetRealmSubjectIDs(ctx, names)
 	if err != nil {
 		return principals.Membership{}, err
 	}
@@ -251,7 +207,7 @@ func (s *Service) GetUserGroups(ctx context.Context, id uuid.UUID) ([]principals
 		return nil, err
 	}
 	names := proxmox.ParseAccessGroups(u.Groups)
-	refs, err := principalReferences(ctx, q, ref.ProviderID, database.PrincipalTypeGroup, names)
+	refs, err := principalReferences(ctx, q, database.PrincipalTypeGroup, names)
 	if err != nil {
 		return nil, err
 	}

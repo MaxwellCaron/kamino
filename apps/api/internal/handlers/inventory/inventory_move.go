@@ -49,7 +49,7 @@ func (h *InventoryHandler) moveGuests(c *gin.Context, ids []uuid.UUID, dest uuid
 		return
 	}
 	ctx := c.Request.Context()
-	target, err := h.Native.Resolve(ctx, dest)
+	target, err := h.Resources.Resolve(ctx, dest)
 	if err != nil {
 		writeProviderError(c, err)
 		return
@@ -65,7 +65,7 @@ func (h *InventoryHandler) moveGuests(c *gin.Context, ids []uuid.UUID, dest uuid
 			continue
 		}
 		seen[id] = true
-		item, err := h.Native.AuthorizedItem(ctx, id)
+		item, err := h.Resources.AuthorizedItem(ctx, id)
 		if err != nil {
 			writeProviderError(c, err)
 			return
@@ -74,7 +74,7 @@ func (h *InventoryHandler) moveGuests(c *gin.Context, ids []uuid.UUID, dest uuid
 			httpx.WriteInvalidRequest(c, "Proxmox pool IDs cannot be moved")
 			return
 		}
-		if !authorization.NativeMask(item).Has(authorization.MoveVM) {
+		if !authorization.ActionMask(item).Has(authorization.MoveVM) {
 			httpx.WriteForbidden(c)
 			return
 		}

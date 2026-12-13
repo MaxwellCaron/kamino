@@ -91,7 +91,7 @@ func validACLValue(value string) bool {
 	return value != "" && !strings.ContainsAny(value, ",;:!/") && strings.IndexFunc(value, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) < 0
 }
 
-// SetAccessRole edits one native assignment. Other principals and roles at this path are untouched.
+// SetAccessRole edits one role assignment. Other principals and roles at this path are untouched.
 func (c *Client) SetAccessRole(ctx context.Context, path, kind, subject, role string, propagate, remove bool) error {
 	if (kind != "user" && kind != "group") || !validACLValue(subject) || !validACLValue(role) {
 		return ErrInvalidACL

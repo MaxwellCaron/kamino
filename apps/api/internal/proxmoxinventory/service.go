@@ -1,4 +1,4 @@
-package nativeinventory
+package proxmoxinventory
 
 import (
 	"context"
@@ -28,20 +28,23 @@ type provider interface {
 }
 
 type Item struct {
-	database.GetInventoryItemWithPermissionsRow
+	Row
 	Path             string
 	PoolID           string
 	Guest            *proxmox.VM
 	UpstreamUUID     uuid.UUID
-	ReferenceStatus  string
+	PinnedGuestType  string
+	PinnedPool       string
 	GlobalVMAllocate bool
 	RootPoolAllocate bool
 	Privileges       map[string]int
 }
 
 type Snapshot struct {
-	Items []Item
-	index map[uuid.UUID]int
+	Items    []Item
+	index    map[uuid.UUID]int
+	verified sync.Map
+	checks   singleflight.Group
 }
 
 func (s *Snapshot) Item(id uuid.UUID) (Item, error) {
@@ -160,8 +163,8 @@ func (s *Service) load(ctx context.Context) (*Snapshot, error) {
 	var pools []proxmox.Pool
 	var guests []proxmox.VM
 	var privileges map[string]map[string]int
-	var folders []database.ListNativeFolderReferencesRow
-	var refs []database.ListNativeGuestReferencesRow
+	var folders []database.ListPoolReferencesRow
+	var refs []database.ListGuestReferencesRow
 	g, ctx := errgroup.WithContext(ctx)
 	g.Go(func() error {
 		var err error
@@ -183,13 +186,13 @@ func (s *Service) load(ctx context.Context) (*Snapshot, error) {
 		for _, v := range guests {
 			ids = append(ids, int32(v.VMID))
 		}
-		refs, err = database.New(s.db).ListNativeGuestReferences(ctx, ids)
+		refs, err = database.New(s.db).ListGuestReferences(ctx, ids)
 		return err
 	})
 	if s.db != nil {
 		g.Go(func() error {
 			var err error
-			folders, err = database.New(s.db).ListNativeFolderReferences(ctx)
+			folders, err = database.New(s.db).ListPoolReferences(ctx)
 			return err
 		})
 	}

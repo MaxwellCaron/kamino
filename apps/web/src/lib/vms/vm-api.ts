@@ -121,8 +121,8 @@ export async function renameVM(params: {
 export async function updateVMNotes(params: {
   itemId: string
   notes: string
-}): Promise<{ synced: boolean }> {
-  return apiJson<{ synced: boolean }>(
+}): Promise<void> {
+  await apiVoid(
     `/api/v1/inventory/items/${params.itemId}/vm/notes`,
     "update VM notes",
     {

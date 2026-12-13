@@ -6,7 +6,6 @@ import (
 
 	"github.com/MaxwellCaron/kamino/internal/principals/proxmoxprincipals"
 	"github.com/MaxwellCaron/kamino/internal/proxmox"
-	"github.com/MaxwellCaron/kamino/internal/proxmoxsync"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -14,7 +13,6 @@ type Server struct {
 	Config            *Config
 	DBPool            *pgxpool.Pool
 	ProxmoxClient     *proxmox.Client
-	ProxmoxImport     *proxmoxsync.InventoryImporter
 	PrincipalProvider *proxmoxprincipals.Service
 }
 
@@ -43,13 +41,10 @@ func newServer(config *Config) (*Server, error) {
 	)
 	pxClient.SetSharedStorageNames(splitCSV(config.ProxmoxSharedStorageNames))
 
-	pxImport := proxmoxsync.NewInventoryImporter(dbPool, pxClient)
-
 	server := &Server{
 		Config:        config,
 		DBPool:        dbPool,
 		ProxmoxClient: pxClient,
-		ProxmoxImport: pxImport,
 	}
 
 	server.PrincipalProvider = proxmoxprincipals.NewService(dbPool, pxClient)

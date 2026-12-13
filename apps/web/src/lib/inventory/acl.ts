@@ -1,23 +1,23 @@
 export type RoleAssignments = Record<string, boolean>
-export type NativeRule = {
+export type AclRule = {
   path: string
   type: "user" | "group"
   ugid: string
   roleid: string
   propagate: number
 }
-export type NativeAcl = {
+export type InventoryAcl = {
   path: string
   users: Array<string>
   groups: Array<string>
   roles: Array<{ roleid: string; privs: string }>
-  rules: Array<NativeRule>
-  inherited_rules: Array<NativeRule>
+  rules: Array<AclRule>
+  inherited_rules: Array<AclRule>
   privilege_roles: Record<string, string>
   can_create_roles: boolean
 }
 
-export type NativeAclEdit = {
+export type InventoryAclEdit = {
   type: "user" | "group"
   subject: string
   roles: RoleAssignments
@@ -26,7 +26,7 @@ export type NativeAclEdit = {
 }
 
 export function assignedRoles(
-  acl: NativeAcl,
+  acl: InventoryAcl,
   type: string,
   subject: string
 ): RoleAssignments {
@@ -44,7 +44,7 @@ export function sameAssignments(left: RoleAssignments, right: RoleAssignments) {
   )
 }
 
-export function privilegeEdit(acl: NativeAcl, desired: RoleAssignments) {
+export function privilegeEdit(acl: InventoryAcl, desired: RoleAssignments) {
   const roles = { ...desired }
   const privileges: RoleAssignments = {}
   for (const [privilege, role] of Object.entries(acl.privilege_roles)) {

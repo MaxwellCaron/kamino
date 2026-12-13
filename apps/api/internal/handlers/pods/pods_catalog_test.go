@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/MaxwellCaron/kamino/database"
+	"github.com/MaxwellCaron/kamino/internal/proxmoxinventory"
 	"github.com/google/uuid"
 )
 
@@ -142,7 +143,7 @@ func TestPublishedVMFromRow(t *testing.T) {
 			Name:      "web-1",
 			HostOctet: int32Ptr(50),
 		}
-		got := publishedVMFromRow(row)
+		got := publishedVMFromRow(row, proxmoxinventory.Item{})
 		if got.HostOctet == nil || *got.HostOctet != 50 {
 			t.Errorf("HostOctet = %v, want 50", got.HostOctet)
 		}
@@ -151,7 +152,7 @@ func TestPublishedVMFromRow(t *testing.T) {
 		row := database.ListPublishedPodVMsByPodIDsRow{
 			Name: "web-1",
 		}
-		got := publishedVMFromRow(row)
+		got := publishedVMFromRow(row, proxmoxinventory.Item{})
 		if got.HostOctet != nil {
 			t.Errorf("HostOctet = %v, want nil", got.HostOctet)
 		}
@@ -163,7 +164,7 @@ func TestInventoryPath(t *testing.T) {
 	childID := uuid.New()
 	grandchildID := uuid.New()
 
-	rows := map[uuid.UUID]database.GetVisibleInventoryItemsForPrincipalRow{
+	rows := map[uuid.UUID]proxmoxinventory.Row{
 		rootID:       {Name: "Root"},
 		childID:      {Name: "Child", ParentID: &rootID},
 		grandchildID: {Name: "Grandchild", ParentID: &childID},

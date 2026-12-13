@@ -45,9 +45,9 @@ export interface Pod {
 export interface PublishedPodVirtualMachine {
   id: UUID
   name: string
-  cpuCount: number
-  memoryGb: number
-  storageGb: number
+  cpuCount: number | null
+  memoryGb: number | null
+  storageGb: number | null
   is_router?: boolean
   segment_key?: string | null
   host_octet?: number | null
@@ -111,7 +111,7 @@ export interface PodVM {
 }
 
 export type ClonedPodStatus =
-  "running" | "stopped" | "partial" | "busy" | "needs_review"
+  "running" | "stopped" | "partial" | "unavailable" | "busy" | "needs_review"
 
 export type PodPowerResult = {
   action: "start" | "shutdown"

@@ -12,26 +12,11 @@ DELETE FROM cloned_pod_vms
 WHERE cloned_pod_id = $1;
 
 -- name: ListClonedPodVMs :many
-SELECT
-    cpv.cloned_pod_id,
-    cpv.inventory_item_id,
-    ii.name,
-    pv.node,
-    pv.vmid,
-    pv.cpu_count,
-    pv.memory_mb,
-    pv.disk_gb,
-    cpv.host_octet,
-    ppv.is_router,
-    ppv.segment_key,
-    cpv.sort_order
-FROM cloned_pod_vms cpv
-JOIN inventory_items ii
-  ON ii.id = cpv.inventory_item_id
-JOIN published_pod_vms ppv
-  ON ppv.id = cpv.published_pod_vm_id
-LEFT JOIN proxmox_vms pv
-  ON pv.inventory_item_id = cpv.inventory_item_id AND pv.observation_status = 'present'
-WHERE cpv.cloned_pod_id = $1
-ORDER BY cpv.sort_order ASC;
-
+SELECT member.cloned_pod_id, member.inventory_item_id, spec.name, pool.pool_path,
+       member.host_octet, spec.is_router, spec.segment_key
+FROM cloned_pod_vms member
+JOIN cloned_pods clone ON clone.id = member.cloned_pod_id
+JOIN resource_references pool ON pool.id = clone.folder_id
+JOIN published_pod_vms spec ON spec.id = member.published_pod_vm_id
+WHERE member.cloned_pod_id = ANY(@clone_ids::uuid[])
+ORDER BY member.cloned_pod_id, member.sort_order;

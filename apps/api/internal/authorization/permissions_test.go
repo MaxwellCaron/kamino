@@ -80,20 +80,3 @@ func TestEffectiveManagementPermissionsHas(t *testing.T) {
 		})
 	}
 }
-
-// TestKnownInventoryPermissionMask characterizes the full-access mask.
-func TestKnownInventoryPermissionMask(t *testing.T) {
-	mask := KnownInventoryPermissionMask()
-
-	if mask == 0 {
-		t.Error("KnownInventoryPermissionMask() returned 0, want nonzero")
-	}
-
-	if mask != FullAccessMask {
-		t.Errorf("KnownInventoryPermissionMask() = %b, want FullAccessMask = %b", mask, FullAccessMask)
-	}
-
-	if (mask & View) != View {
-		t.Errorf("KnownInventoryPermissionMask() does not include View bit; got %b", mask)
-	}
-}

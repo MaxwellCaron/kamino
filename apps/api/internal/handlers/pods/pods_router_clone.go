@@ -237,7 +237,7 @@ func (h *PodsHandler) CloneRouter(c *gin.Context) {
 			onStarted: func(clone clonedVM) {
 				created[clone.VMID] = clone
 			},
-			onSynced: func(clone clonedVM) {
+			onGuestRecorded: func(clone clonedVM) {
 				created[clone.VMID] = clone
 			},
 		},

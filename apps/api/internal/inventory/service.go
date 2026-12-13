@@ -3,15 +3,13 @@ package inventory
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log"
 	"strings"
 
 	"github.com/MaxwellCaron/kamino/database"
-	"github.com/MaxwellCaron/kamino/internal/nativeinventory"
+	"github.com/MaxwellCaron/kamino/internal/proxmoxinventory"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -28,151 +26,19 @@ var (
 	ErrInventoryInvalidFolderLimit  = errors.New("folder limit must be greater than zero")
 	ErrInventoryFolderLimitExceeded = errors.New("folder limit exceeded")
 	ErrInventoryItemInUse           = errors.New("inventory item is in use")
-	ErrInventoryInvalidACL          = errors.New("invalid inventory ACL entry")
-	ErrInventoryPrincipalNotFound   = errors.New("principal not found")
 	ErrInventoryDescriptionTooLong  = errors.New("folder description must be 256 characters or less")
 )
 
 const MaxFolderDescriptionLength = 256
 
-const maxProxmoxPoolDepth = 3
-
 type Service struct {
-	Native                   *nativeinventory.Service
-	db                       *pgxpool.Pool
-	notifier                 *Notifier
-	protectedACLPrincipalIDs map[uuid.UUID]struct{}
+	Resources *proxmoxinventory.Service
+	db        *pgxpool.Pool
+	notifier  *Notifier
 }
 
-func NewService(
-	db *pgxpool.Pool,
-	notifier *Notifier,
-	protectedACLPrincipalIDs []uuid.UUID,
-) *Service {
-	protectedIDs := make(map[uuid.UUID]struct{}, len(protectedACLPrincipalIDs))
-	for _, principalID := range protectedACLPrincipalIDs {
-		if principalID == uuid.Nil {
-			continue
-		}
-		protectedIDs[principalID] = struct{}{}
-	}
-
-	return &Service{
-		db:                       db,
-		notifier:                 notifier,
-		protectedACLPrincipalIDs: protectedIDs,
-	}
-}
-
-func isManagedRootFolder(parentID *uuid.UUID) bool {
-	return parentID == nil
-}
-
-func ensureFolderDepthForCreate(ctx context.Context, q *database.Queries, parentID uuid.UUID) error {
-	rows, err := q.GetAllInventoryItems(ctx)
-	if err != nil {
-		return err
-	}
-
-	itemsByID := inventoryItemsByID(rows)
-	parentDepth, err := folderDepthBelowRoot(parentID, itemsByID)
-	if err != nil {
-		return err
-	}
-	if parentDepth+1 > maxProxmoxPoolDepth {
-		return ErrInventoryFolderDepthExceeded
-	}
-
-	return nil
-}
-
-func ensureFolderDepthForMove(ctx context.Context, q *database.Queries, itemID, parentID uuid.UUID) error {
-	rows, err := q.GetAllInventoryItems(ctx)
-	if err != nil {
-		return err
-	}
-
-	itemsByID := inventoryItemsByID(rows)
-	targetParentDepth, err := folderDepthBelowRoot(parentID, itemsByID)
-	if err != nil {
-		return err
-	}
-	if targetParentDepth > maxProxmoxPoolDepth {
-		return ErrInventoryFolderDepthExceeded
-	}
-
-	item, ok := itemsByID[itemID]
-	if !ok {
-		return ErrInventoryItemNotFound
-	}
-	if item.Kind != database.InventoryItemKindFolder {
-		return nil
-	}
-
-	childrenByParent := inventoryChildrenByParent(rows)
-	deepestMovedFolderDepth := targetParentDepth + 1 + maxChildFolderDepth(itemID, itemsByID, childrenByParent)
-	if deepestMovedFolderDepth > maxProxmoxPoolDepth {
-		return ErrInventoryFolderDepthExceeded
-	}
-
-	return nil
-}
-
-func inventoryItemsByID(rows []database.GetAllInventoryItemsRow) map[uuid.UUID]database.GetAllInventoryItemsRow {
-	itemsByID := make(map[uuid.UUID]database.GetAllInventoryItemsRow, len(rows))
-	for _, row := range rows {
-		itemsByID[row.ID] = row
-	}
-	return itemsByID
-}
-
-func inventoryChildrenByParent(rows []database.GetAllInventoryItemsRow) map[uuid.UUID][]uuid.UUID {
-	childrenByParent := make(map[uuid.UUID][]uuid.UUID, len(rows))
-	for _, row := range rows {
-		if row.ParentID != nil {
-			childrenByParent[*row.ParentID] = append(childrenByParent[*row.ParentID], row.ID)
-		}
-	}
-	return childrenByParent
-}
-
-func folderDepthBelowRoot(id uuid.UUID, itemsByID map[uuid.UUID]database.GetAllInventoryItemsRow) (int, error) {
-	depth := 0
-	current, ok := itemsByID[id]
-	if !ok {
-		return 0, ErrInventoryParentNotFound
-	}
-	if current.Kind != database.InventoryItemKindFolder {
-		return 0, ErrInventoryTargetNotFolder
-	}
-
-	for current.ParentID != nil {
-		depth++
-		parent, ok := itemsByID[*current.ParentID]
-		if !ok {
-			return 0, ErrInventoryParentNotFound
-		}
-		current = parent
-	}
-
-	return depth, nil
-}
-
-func maxChildFolderDepth(id uuid.UUID, itemsByID map[uuid.UUID]database.GetAllInventoryItemsRow, childrenByParent map[uuid.UUID][]uuid.UUID) int {
-	maxDepth := 0
-	for _, childID := range childrenByParent[id] {
-		child := itemsByID[childID]
-		if child.Kind != database.InventoryItemKindFolder {
-			continue
-		}
-
-		childDepth := 1 + maxChildFolderDepth(childID, itemsByID, childrenByParent)
-		if childDepth > maxDepth {
-			maxDepth = childDepth
-		}
-	}
-
-	return maxDepth
+func NewService(db *pgxpool.Pool, notifier *Notifier, resources *proxmoxinventory.Service) *Service {
+	return &Service{db: db, notifier: notifier, Resources: resources}
 }
 
 func (s *Service) notifyTx(ctx context.Context, tx pgx.Tx, itemID uuid.UUID) {
@@ -180,8 +46,8 @@ func (s *Service) notifyTx(ctx context.Context, tx pgx.Tx, itemID uuid.UUID) {
 }
 
 func (s *Service) notify(ctx context.Context, exec database.DBTX, itemID ...*uuid.UUID) {
-	if s.Native != nil {
-		s.Native.Invalidate()
+	if s.Resources != nil {
+		s.Resources.Invalidate()
 	}
 
 	if s.notifier == nil {
@@ -204,28 +70,6 @@ func (s *Service) notify(ctx context.Context, exec database.DBTX, itemID ...*uui
 	if err := s.notifier.Notify(ctx, target, event); err != nil {
 		log.Printf("inventory notify failed: %v", err)
 	}
-}
-
-func normalizeMutationError(err error) error {
-	var pgErr *pgconn.PgError
-	if !errors.As(err, &pgErr) {
-		return err
-	}
-
-	if strings.Contains(pgErr.Message, "Cannot move a folder into its own subtree") ||
-		strings.Contains(pgErr.Message, "Cannot move an item into itself") {
-		return ErrInventoryInvalidMove
-	}
-
-	if strings.Contains(pgErr.Message, "Parent must be a folder") {
-		return ErrInventoryTargetNotFolder
-	}
-
-	if strings.Contains(pgErr.Message, "Folder limit exceeded") {
-		return ErrInventoryFolderLimitExceeded
-	}
-
-	return fmt.Errorf("%w: %s", ErrInventoryInvalidMove, pgErr.Message)
 }
 
 func NormalizeFolderDescription(description *string) (*string, error) {

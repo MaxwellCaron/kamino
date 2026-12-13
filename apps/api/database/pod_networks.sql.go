@@ -58,16 +58,7 @@ func (q *Queries) GetPodDevNetworkAllocation(ctx context.Context, folderID uuid.
 	return i, err
 }
 
-const getPodNetworkScopeForInventoryItem = `-- name: GetPodNetworkScopeForInventoryItem :one
-WITH RECURSIVE ancestors AS (
-    SELECT inventory_items.id, inventory_items.parent_id, 0 AS depth
-    FROM inventory_items
-    WHERE inventory_items.id = $1
-    UNION ALL
-    SELECT ii.id, ii.parent_id, a.depth + 1
-    FROM inventory_items ii
-    JOIN ancestors a ON ii.id = a.parent_id
-)
+const getPodNetworkScopeForPool = `-- name: GetPodNetworkScopeForPool :one
 SELECT
     pna.kind,
     pna.folder_id,
@@ -78,9 +69,10 @@ SELECT
     pct.dmz_vnet,
     pct.wan_bridge,
     pct.wan_subnet,
-    router_vm.node AS router_node
+    router_vm.inventory_item_id AS router_item_id
 FROM pod_network_allocations pna
-JOIN ancestors a ON pna.folder_id = a.id
+JOIN resource_references folder ON folder.id = pna.folder_id
+    AND ($1::text = folder.pool_path OR starts_with($1::text, folder.pool_path || '/'))
 LEFT JOIN pod_clone_targets pct ON pct.key = pna.clone_target_key
 LEFT JOIN pod_dev_vm_network_assignments dev_router
   ON pna.kind = 'dev_pod'
@@ -95,18 +87,18 @@ LEFT JOIN (
 ) cloned_router
   ON pna.kind = 'published_clone'
  AND cloned_router.cloned_pod_id = pna.cloned_pod_id
-LEFT JOIN proxmox_vms router_vm
+LEFT JOIN guest_identities router_vm
   ON router_vm.inventory_item_id = CASE pna.kind
-      WHEN 'personal_pod' THEN pna.inventory_item_id
+      WHEN 'personal_pod' THEN pna.personal_router_id
       WHEN 'dev_pod' THEN dev_router.inventory_item_id
       WHEN 'published_clone' THEN cloned_router.inventory_item_id
   END
 WHERE pna.kind IN ('personal_pod', 'dev_pod', 'published_clone')
-ORDER BY a.depth ASC
+ORDER BY length(folder.pool_path) DESC
 LIMIT 1
 `
 
-type GetPodNetworkScopeForInventoryItemRow struct {
+type GetPodNetworkScopeForPoolRow struct {
 	Kind              PodNetworkAllocationKind `json:"kind"`
 	FolderID          uuid.UUID                `json:"folder_id"`
 	NetworkNumber     int32                    `json:"network_number"`
@@ -116,12 +108,12 @@ type GetPodNetworkScopeForInventoryItemRow struct {
 	DmzVnet           *string                  `json:"dmz_vnet"`
 	WanBridge         *string                  `json:"wan_bridge"`
 	WanSubnet         *string                  `json:"wan_subnet"`
-	RouterNode        *string                  `json:"router_node"`
+	RouterItemID      *uuid.UUID               `json:"router_item_id"`
 }
 
-func (q *Queries) GetPodNetworkScopeForInventoryItem(ctx context.Context, inventoryItemID uuid.UUID) (GetPodNetworkScopeForInventoryItemRow, error) {
-	row := q.db.QueryRow(ctx, getPodNetworkScopeForInventoryItem, inventoryItemID)
-	var i GetPodNetworkScopeForInventoryItemRow
+func (q *Queries) GetPodNetworkScopeForPool(ctx context.Context, poolPath string) (GetPodNetworkScopeForPoolRow, error) {
+	row := q.db.QueryRow(ctx, getPodNetworkScopeForPool, poolPath)
+	var i GetPodNetworkScopeForPoolRow
 	err := row.Scan(
 		&i.Kind,
 		&i.FolderID,
@@ -132,7 +124,7 @@ func (q *Queries) GetPodNetworkScopeForInventoryItem(ctx context.Context, invent
 		&i.DmzVnet,
 		&i.WanBridge,
 		&i.WanSubnet,
-		&i.RouterNode,
+		&i.RouterItemID,
 	)
 	return i, err
 }
@@ -335,7 +327,7 @@ WITH address_metadata AS (
     UNION ALL
 
     SELECT
-        allocation.inventory_item_id,
+        allocation.personal_router_id AS inventory_item_id,
         allocation.network_number,
         allocation.network_profile_key,
         allocation.clone_target_key,
@@ -344,7 +336,7 @@ WITH address_metadata AS (
         NULL::INTEGER AS host_octet
     FROM pod_network_allocations allocation
     WHERE allocation.kind = 'personal_pod'
-      AND allocation.inventory_item_id = ANY($1::UUID[])
+      AND allocation.personal_router_id = ANY($1::UUID[])
 )
 SELECT
     metadata.inventory_item_id,

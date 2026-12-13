@@ -11,9 +11,9 @@ import (
 	"github.com/MaxwellCaron/kamino/database"
 	"github.com/MaxwellCaron/kamino/internal/authorization"
 	"github.com/MaxwellCaron/kamino/internal/handlertest"
-	"github.com/MaxwellCaron/kamino/internal/nativeinventory"
 	"github.com/MaxwellCaron/kamino/internal/principals/proxmoxprincipals"
 	"github.com/MaxwellCaron/kamino/internal/proxmox"
+	"github.com/MaxwellCaron/kamino/internal/proxmoxinventory"
 	"github.com/MaxwellCaron/kamino/internal/vmactions"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -29,28 +29,24 @@ func TestRealmRevocationRemovesPodAndManagementAccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback(ctx)
-	provider, err := database.New(tx).CreatePrincipalProvider(ctx, database.CreatePrincipalProviderParams{ProviderType: database.PrincipalProviderTypeProxmox, Name: "Proxmox"})
-	if err != nil {
-		t.Fatal(err)
-	}
 	setup := func(sql string, args ...any) {
 		t.Helper()
 		if _, err := tx.Exec(ctx, sql, args...); err != nil {
 			t.Fatal(err)
 		}
 	}
-	setup("INSERT INTO principals(id,provider_id,principal_type,external_id) VALUES ($1,$2,'user','student@ad'),($3,$2,'group','class')", user, provider, group)
-	setup("INSERT INTO group_memberships(group_id,member_id) VALUES ($1,$2)", group, user)
+	setup("INSERT INTO principals(id,principal_type,external_id) VALUES ($1,'user','student@ad'),($2,'group','class')", user, group)
 	setup("INSERT INTO management_permission_grants(group_principal_id,permission_key) VALUES ($1,'manager')", group)
-	setup("INSERT INTO inventory_items(id,name,kind) VALUES ($1,'Catalog','folder')", folder)
+	setup("INSERT INTO resource_references(id,name,kind,pool_path) VALUES ($1,'Catalog','folder','Catalog')", folder)
 	setup("INSERT INTO pod_clone_targets(key,label,network_profile_key,lan_vnet,wan_bridge,wan_subnet,network_min,network_max,cloud_init_storage) VALUES ('labs','Labs','lan-router-v1','lan','vmbr0','10.1.0.0/16',1,254,'local')")
 	setup("INSERT INTO published_pods(id,title,slug,description,image_url,source_folder_id,publisher_principal_id,network_profile_key,clone_target_key) VALUES ($1,'Class','class','Class pod','image',$2,$3,'lan-router-v1','labs')", pod, folder, user)
-	setup("INSERT INTO published_pod_audience(pod_id,principal_id,sort_order) VALUES ($1,$2,0)", pod, group)
+	setup("INSERT INTO published_pod_principals(pod_id,principal_id,sort_order,relation) VALUES ($1,$2,0,'audience')", pod, group)
 	setup("INSERT INTO cloned_pods(id,pod_id,user_principal_id,folder_id,network_number,network_profile_key,clone_target_key) VALUES ($1,$2,$3,$4,1,'lan-router-v1','labs')", clone, pod, group, folder)
-	template := nativeinventory.ResourceID("/vms/101")
-	setup("INSERT INTO inventory_items(id,parent_id,name,kind) VALUES ($1,$2,'workstation','vm')", template, folder)
-	setup("INSERT INTO proxmox_vms(inventory_item_id,node,vmid,upstream_uuid,observation_status,is_template) VALUES ($1,'old-node',101,$2,'missing',false)", template, uuid.New())
-	setup("INSERT INTO published_pod_vms(pod_id,source_inventory_item_id,name,cpu_count,memory_mb,disk_gb,segment_key,sort_order) VALUES ($1,$2,'workstation',1,512,2,'lan',0)", pod, template)
+	templateUUID := uuid.New()
+	template := proxmoxinventory.ResourceID("/vms/101")
+	setup("INSERT INTO resource_references(id,pool_path,name,kind) VALUES ($1,'Catalog','workstation','vm')", template)
+	setup("INSERT INTO guest_identities(inventory_item_id,node,vmid,upstream_uuid,guest_type) VALUES ($1,'old-node',101,$2,'qemu')", template, templateUUID)
+	setup("INSERT INTO published_pod_vms(pod_id,source_inventory_item_id,name,segment_key,sort_order) VALUES ($1,$2,'workstation','lan',0)", pod, template)
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -60,6 +56,13 @@ func TestRealmRevocationRemovesPodAndManagementAccess(t *testing.T) {
 	var calls, templateFlag atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/api2/json/nodes/node1/qemu/101/config":
+			id := templateUUID
+			if templateFlag.Load() == 2 {
+				id = uuid.New()
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"smbios1": "uuid=" + id.String(), "template": 1}})
+			return
 		case "/api2/json/pools":
 			_ = json.NewEncoder(w).Encode(map[string]any{"data": []proxmox.Pool{}})
 			return
@@ -69,7 +72,7 @@ func TestRealmRevocationRemovesPodAndManagementAccess(t *testing.T) {
 		case "/api2/json/cluster/resources":
 			guests := []proxmox.VM{}
 			if flag := templateFlag.Load(); flag >= 0 {
-				guests = append(guests, proxmox.VM{Node: "node1", VMID: 101, Type: "qemu", Template: int(flag)})
+				guests = append(guests, proxmox.VM{Node: "node1", VMID: 101, Type: "qemu", Template: min(int(flag), 1), MaxCPU: 4, MaxMem: 8 << 30, MaxDisk: 24 << 30})
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"data": guests})
 			return
@@ -85,11 +88,9 @@ func TestRealmRevocationRemovesPodAndManagementAccess(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"data": []proxmox.AccessUser{user}})
 	}))
 	defer upstream.Close()
-	authz := authorization.NewService(db, nil)
 	px := proxmox.NewHTTPTestClient(upstream)
 	directory := proxmoxprincipals.NewService(db, px)
-	authz.RealmMembership = directory.Membership
-	authz.Native = nativeinventory.New(px, db)
+	authz := authorization.NewService(db, nil, proxmoxinventory.New(px, db), directory.Membership)
 	claims := vmactions.NewPodCloneClaims(db, directory.CloneOwnerIDs)
 	h := PodsHandler{DB: db, Authz: authz}
 	for _, wantMember := range []bool{true, false} {
@@ -133,12 +134,20 @@ func TestRealmRevocationRemovesPodAndManagementAccess(t *testing.T) {
 			}
 		}
 	}
-	for _, state := range []int32{1, 0, -1, 1} {
+	for _, state := range []int32{1, 0, -1, 2, 1} {
 		templateFlag.Store(state)
-		authz.Native.Invalidate()
-		unavailable, err := h.unavailableTemplates(ctx, q, []uuid.UUID{pod})
+		authz.Resources.Invalidate()
+		unavailable, templates, err := h.publishedTemplates(ctx, q, []uuid.UUID{pod})
 		if err != nil || unavailable[pod] != (state != 1) {
 			t.Fatalf("live template flag %d: unavailable = %v, %v", state, unavailable, err)
+		}
+		vm := publishedVMFromRow(database.ListPublishedPodVMsByPodIDsRow{}, templates[template])
+		if state == 1 {
+			if vm.CPUCount == nil || *vm.CPUCount != 4 || vm.MemoryGB == nil || *vm.MemoryGB != 8 || vm.StorageGB == nil || *vm.StorageGB != 24 {
+				t.Fatalf("unexpected template hardware: %+v", vm)
+			}
+		} else if vm.CPUCount != nil || vm.MemoryGB != nil || vm.StorageGB != nil {
+			t.Fatalf("unavailable template exposed hardware: %+v", vm)
 		}
 	}
 }

@@ -16,7 +16,6 @@ import (
 	"github.com/MaxwellCaron/kamino/internal/handlertest"
 	"github.com/MaxwellCaron/kamino/internal/podnetwork"
 	"github.com/MaxwellCaron/kamino/internal/proxmox"
-
 	"github.com/MaxwellCaron/kamino/internal/vmactions"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -309,7 +308,7 @@ func TestUpdateHardware_NonManagerScopedPreservesCurrentTagsAndScopesNewNIC(t *t
 			return sentinelErr
 		},
 	}
-	reader := &fakePodNetworkScopeReader{row: database.GetPodNetworkScopeForInventoryItemRow{
+	reader := &fakePodNetworkScopeReader{row: database.GetPodNetworkScopeForPoolRow{
 		Kind:              database.PodNetworkAllocationKindDevPod,
 		FolderID:          uuid.New(),
 		NetworkNumber:     17,
@@ -401,7 +400,7 @@ func TestUpdateHardware_NonManagerScopedRejectsDisallowedBridgeChange(t *testing
 			return nil
 		},
 	}
-	reader := &fakePodNetworkScopeReader{row: database.GetPodNetworkScopeForInventoryItemRow{
+	reader := &fakePodNetworkScopeReader{row: database.GetPodNetworkScopeForPoolRow{
 		Kind:              database.PodNetworkAllocationKindDevPod,
 		FolderID:          uuid.New(),
 		NetworkNumber:     17,
@@ -457,7 +456,7 @@ func TestUpdateHardware_ManagerOverridePassesThroughUnrestricted(t *testing.T) {
 			return sentinelErr
 		},
 	}
-	reader := &fakePodNetworkScopeReader{row: database.GetPodNetworkScopeForInventoryItemRow{
+	reader := &fakePodNetworkScopeReader{row: database.GetPodNetworkScopeForPoolRow{
 		Kind:              database.PodNetworkAllocationKindDevPod,
 		FolderID:          uuid.New(),
 		NetworkNumber:     17,

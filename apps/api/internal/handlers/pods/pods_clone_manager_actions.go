@@ -11,7 +11,6 @@ import (
 	"github.com/MaxwellCaron/kamino/internal/authorization"
 	"github.com/MaxwellCaron/kamino/internal/handlers/httpx"
 	"github.com/MaxwellCaron/kamino/internal/inventoryops"
-	"github.com/MaxwellCaron/kamino/internal/proxmox"
 	"github.com/MaxwellCaron/kamino/internal/vmactions"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -161,77 +160,6 @@ func (h *PodsHandler) DeletePublishedPodClone(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
-func (h *PodsHandler) clonedPodManagerActionTargets(
-	ctx context.Context,
-	q *database.Queries,
-	cloneID uuid.UUID,
-) ([]vmactions.Target, *httpx.RequestError) {
-	rows, err := q.ListClonedPodVMs(ctx, cloneID)
-	if err != nil {
-		return nil, &httpx.RequestError{
-			Status:      http.StatusInternalServerError,
-			UserMessage: "failed to load cloned pod virtual machines",
-			Operation:   "list cloned pod VMs for manager action",
-			Err:         err,
-		}
-	}
-
-	targets := make([]vmactions.Target, 0, len(rows))
-	for _, row := range rows {
-		record, err := h.Authz.GetVMRecord(ctx, row.InventoryItemID)
-		switch {
-		case err == nil:
-		case errors.Is(err, pgx.ErrNoRows):
-			return nil, &httpx.RequestError{
-				Status:      http.StatusConflict,
-				UserMessage: "cloned pod VM is missing from inventory",
-			}
-		default:
-			return nil, &httpx.RequestError{
-				Status:      http.StatusInternalServerError,
-				UserMessage: "failed to verify cloned pod VM",
-				Operation:   "load cloned pod VM record for manager action",
-				Err:         err,
-			}
-		}
-
-		_, err = proxmox.VerifyVMIdentity(ctx, h.PX, proxmox.GuestType(record.GuestType), record.Node, int(record.Vmid), record.UpstreamUUID)
-		switch {
-		case err == nil:
-		case errors.Is(err, proxmox.ErrVMIdentityNotConfigured), errors.Is(err, proxmox.ErrVMIdentityInvalid):
-			return nil, &httpx.RequestError{
-				Status:      http.StatusConflict,
-				UserMessage: "cloned pod VM identity is not initialized in Proxmox",
-			}
-		case errors.Is(err, proxmox.ErrVMIdentityMismatch):
-			return nil, &httpx.RequestError{Status: http.StatusConflict, UserMessage: "cloned pod VM has drifted from inventory"}
-		default:
-			return nil, &httpx.RequestError{
-				Status:      http.StatusBadGateway,
-				UserMessage: "failed to verify cloned pod VM",
-				Operation:   "verify cloned pod VM identity for manager action",
-				Err:         err,
-			}
-		}
-
-		targets = append(targets, vmactions.Target{
-			ItemID:    record.InventoryItemID,
-			Node:      record.Node,
-			VMID:      int(record.Vmid),
-			GuestType: proxmox.GuestType(record.GuestType),
-		})
-	}
-
-	if len(targets) == 0 {
-		return nil, &httpx.RequestError{
-			Status:      http.StatusConflict,
-			UserMessage: "cloned pod has no virtual machines",
-		}
-	}
-
-	return targets, nil
-}
-
 func (h *PodsHandler) loadPublishedPodCloneForManager(
 	ctx context.Context,
 	q *database.Queries,
@@ -269,7 +197,7 @@ func (h *PodsHandler) powerPublishedPodCloneForManager(
 	action string,
 	principalID uuid.UUID,
 ) (podPowerExecutionResult, *httpx.RequestError) {
-	targets, reqErr := h.clonedPodManagerActionTargets(ctx, q, clone.ID)
+	targets, reqErr := h.resolveClonedPodPowerTargets(ctx, q, principalID, clone.ID, authorization.PowerVM)
 	if reqErr != nil {
 		return podPowerExecutionResult{}, reqErr
 	}

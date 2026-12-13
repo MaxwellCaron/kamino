@@ -9,16 +9,16 @@ import (
 	"github.com/MaxwellCaron/kamino/internal/handlers/httpx"
 	"github.com/MaxwellCaron/kamino/internal/handlers/inventoryview"
 	"github.com/MaxwellCaron/kamino/internal/inventory"
-	"github.com/MaxwellCaron/kamino/internal/nativeinventory"
 	"github.com/MaxwellCaron/kamino/internal/podnetwork"
 	"github.com/MaxwellCaron/kamino/internal/proxmox"
+	"github.com/MaxwellCaron/kamino/internal/proxmoxinventory"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
 
 type InventoryHandler struct {
-	Native             *nativeinventory.Service
+	Resources          *proxmoxinventory.Service
 	Service            *inventory.Service
 	Notifier           *inventory.Notifier
 	PX                 *proxmox.Client
@@ -77,7 +77,7 @@ func (h *InventoryHandler) GetItem(c *gin.Context) {
 	hasVerifiedReference := false
 	if row.Vmid != nil {
 		ctx := c.Request.Context()
-		resource, err := h.Native.Resolve(ctx, id)
+		resource, err := h.Resources.Resolve(ctx, id)
 		if err != nil {
 			httpx.WriteLoggedError(c, http.StatusBadGateway, "failed to load guest", "resolve guest", err)
 			return
@@ -89,11 +89,11 @@ func (h *InventoryHandler) GetItem(c *gin.Context) {
 		}
 		if resource.UpstreamUUID != uuid.Nil {
 			currentIdentity, err := proxmox.ConfigIdentity(proxmox.GuestType(*row.GuestType), config, int(*row.Vmid))
-			if err != nil || currentIdentity != resource.UpstreamUUID {
+			if err != nil || currentIdentity != resource.UpstreamUUID || resource.PinnedGuestType != *row.GuestType {
 				c.JSON(http.StatusConflict, gin.H{"error": "guest identity has changed"})
 				return
 			}
-			hasVerifiedReference = !proxmox.IsVMIDOnlyIdentity(int(*row.Vmid), currentIdentity)
+			hasVerifiedReference = resource.PoolID == resource.PinnedPool && !proxmox.IsVMIDOnlyIdentity(int(*row.Vmid), currentIdentity)
 		}
 		if notes, ok := config["description"].(string); ok {
 			row.Notes = &notes

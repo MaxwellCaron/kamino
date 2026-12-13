@@ -13,7 +13,8 @@ func TestClonedPodRuntimeStatus(t *testing.T) {
 		statuses []string
 		want     string
 	}{
-		{"empty returns partial", nil, "partial"},
+		{"empty", nil, "unavailable"},
+		{"missing member", []string{"running", "unavailable"}, "unavailable"},
 		{"single running", []string{"running"}, "running"},
 		{"single stopped", []string{"stopped"}, "stopped"},
 		{"all running", []string{"running", "running"}, "running"},

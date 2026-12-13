@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-func TestNativeACLEdit(t *testing.T) {
+func TestACLEdit(t *testing.T) {
 	const path = "/pool/labs/classroom"
 	for _, tt := range []struct {
 		name             string
@@ -94,7 +94,7 @@ func TestNativeACLEdit(t *testing.T) {
 	}
 }
 
-func TestNativeACLRejectsMultipleSubjectsAndRoles(t *testing.T) {
+func TestACLRejectsMultipleSubjectsAndRoles(t *testing.T) {
 	var client Client
 	for _, s := range []string{"a@ad,b@ad", "a@ad b@ad", "a@ad;b@ad", "a@ad\nb@ad", ""} {
 		if err := client.SetAccessRole(context.Background(), "/vms/100", "user", s, "Reader", true, false); !errors.Is(err, ErrInvalidACL) {

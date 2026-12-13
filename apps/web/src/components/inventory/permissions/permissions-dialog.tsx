@@ -19,6 +19,11 @@ import {
 } from "@workspace/ui/components/collapsible"
 import { Dialog, DialogFooter } from "@workspace/ui/components/dialog"
 import type {
+  InventoryAcl,
+  InventoryAclEdit,
+  RoleAssignments,
+} from "@/lib/inventory/acl"
+import type {
   InventoryPermissionsDialogProps,
   PrincipalOption,
 } from "@/lib/inventory/inventory-types"
@@ -31,16 +36,11 @@ import {
   ItemMedia,
   ItemTitle,
 } from "@workspace/ui/components/item"
-import type {
-  NativeAcl,
-  NativeAclEdit,
-  RoleAssignments,
-} from "@/lib/inventory/native-acl"
 import {
   assignedRoles,
   privilegeEdit,
   sameAssignments,
-} from "@/lib/inventory/native-acl"
+} from "@/lib/inventory/acl"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { AddPrincipalsDialog } from "./add-principals-popup"
 import { AppEmptyState } from "@/components/feedback/app-empty-state"
@@ -57,12 +57,12 @@ import { nestedDialogAnimationClassName } from "@/lib/motion/animate"
 import { useState } from "react"
 import { useUpdateInventoryAcl } from "@/hooks/inventory/use-inventory-actions"
 
-function NativeEditor({
+function PermissionsEditor({
   acl: live,
   itemId,
   onSaved,
 }: {
-  acl: NativeAcl
+  acl: InventoryAcl
   itemId: string
   onSaved: () => void
 }) {
@@ -89,7 +89,7 @@ function NativeEditor({
   const available: Array<string> = []
   let configured = 0
   let count = 0
-  const changes: Array<NativeAclEdit> = []
+  const changes: Array<InventoryAclEdit> = []
   for (const principal of options.values()) {
     const { id, label, type } = principal
     const original = assignedRoles(acl, type, label)
@@ -167,7 +167,7 @@ function NativeEditor({
       ...inventoryAclQueryOptions(itemId),
       staleTime: 0,
     })
-    const matches = (rule: NativeAcl["rules"][number]) =>
+    const matches = (rule: InventoryAcl["rules"][number]) =>
       rule.type === principal.type && rule.ugid === principal.label
     setAcl((previous) => ({
       ...fresh,
@@ -401,7 +401,7 @@ export function InventoryPermissionsDialog({
             </Button>
           </>
         ) : (
-          <NativeEditor
+          <PermissionsEditor
             key={itemId}
             acl={acl.data}
             itemId={itemId}

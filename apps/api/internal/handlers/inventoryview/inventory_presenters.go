@@ -9,12 +9,13 @@ import (
 	"github.com/MaxwellCaron/kamino/internal/handlers/httpx"
 	"github.com/MaxwellCaron/kamino/internal/inventory"
 	"github.com/MaxwellCaron/kamino/internal/names"
+	"github.com/MaxwellCaron/kamino/internal/proxmoxinventory"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 )
 
 func BuildTree(
-	rows []database.GetVisibleInventoryItemsForPrincipalRow,
+	rows []proxmoxinventory.Row,
 	addressesByItemID map[uuid.UUID][]InventoryVMAddress,
 ) []TreeNode {
 	nodes := make(map[uuid.UUID]*TreeNode, len(rows))
@@ -29,14 +30,11 @@ func BuildTree(
 			DirectVMLimit:    row.DirectVmLimit,
 			EffectiveVMLimit: positiveInt32Ptr(row.EffectiveVmLimit),
 			VMCount:          folderCountPtr(row.Kind, row.VmCount),
-			Permissions:      inventoryPermissionEnvelope(row.AllowedMask, row.DeniedMask),
+			Permissions:      inventoryPermissionEnvelope(row.AllowedMask),
 		}
 
 		if row.Node != nil {
 			node.VM = toVMDetail(row.Node, row.Vmid, row.GuestType, row.IsTemplate, row.Notes, row.CpuCount, row.MemoryMb, row.DiskGb)
-			node.VM.ObservationStatus = row.ObservationStatus
-			node.VM.LastSeenAt = httpx.OptionalTime(row.LastSeenAt)
-			node.VM.ObservedPoolID = row.ObservedPoolID
 			node.VM.Addresses = addressesByItemID[row.ID]
 		}
 
@@ -73,18 +71,17 @@ func BuildTree(
 	return tree
 }
 
-func BuildInventoryItem(row database.GetInventoryItemWithPermissionsRow) InventoryItem {
+func BuildInventoryItem(row proxmoxinventory.Row) InventoryItem {
 	item := InventoryItem{
-		ID:                 row.ID,
-		ParentID:           row.ParentID,
-		Kind:               string(row.Kind),
-		Name:               row.Name,
-		Description:        row.Description,
-		InheritPermissions: row.InheritPermissions,
-		DirectVMLimit:      row.DirectVmLimit,
-		EffectiveVMLimit:   positiveInt32Ptr(row.EffectiveVmLimit),
-		VMCount:            folderCountPtr(row.Kind, row.VmCount),
-		Permissions:        inventoryPermissionEnvelope(row.AllowedMask, row.DeniedMask),
+		ID:               row.ID,
+		ParentID:         row.ParentID,
+		Kind:             string(row.Kind),
+		Name:             row.Name,
+		Description:      row.Description,
+		DirectVMLimit:    row.DirectVmLimit,
+		EffectiveVMLimit: positiveInt32Ptr(row.EffectiveVmLimit),
+		VMCount:          folderCountPtr(row.Kind, row.VmCount),
+		Permissions:      inventoryPermissionEnvelope(row.AllowedMask),
 	}
 
 	if row.Node != nil {
@@ -98,9 +95,6 @@ func BuildInventoryItem(row database.GetInventoryItemWithPermissionsRow) Invento
 			row.MemoryMb,
 			row.DiskGb,
 		)
-		item.VM.ObservationStatus = row.ObservationStatus
-		item.VM.LastSeenAt = httpx.OptionalTime(row.LastSeenAt)
-		item.VM.ObservedPoolID = row.ObservedPoolID
 	}
 
 	return item
@@ -143,11 +137,8 @@ func toVMDetail(node *string, vmid *int32, guestType *string, isTemplate *bool, 
 	return vm
 }
 
-func inventoryPermissionEnvelope(
-	allowedMask int64,
-	deniedMask int64,
-) httpx.PermissionEnvelope {
-	return httpx.ToPermissionEnvelope(authorization.EffectivePermissions{AllowedMask: authorization.Mask(allowedMask), DeniedMask: authorization.Mask(deniedMask)})
+func inventoryPermissionEnvelope(allowedMask int64) httpx.PermissionEnvelope {
+	return httpx.ToPermissionEnvelope(authorization.EffectivePermissions{AllowedMask: authorization.Mask(allowedMask)})
 }
 
 func WriteInventoryError(c *gin.Context, err error) {

@@ -43,14 +43,12 @@ type Notifier struct {
 	mu           sync.RWMutex
 	updates      events.Broadcaster[Event]
 	last         map[int]string
-	resources    map[int]VMResources
 }
 
 func NewNotifier(px *proxmox.Client) *Notifier {
 	return &Notifier{
-		px:        px,
-		last:      make(map[int]string),
-		resources: make(map[int]VMResources),
+		px:   px,
+		last: make(map[int]string),
 	}
 }
 
@@ -154,15 +152,6 @@ func (n *Notifier) refreshUntil(
 	}
 }
 
-// Resources returns the cached resource metrics for a single VM.
-func (n *Notifier) Resources(vmid int) (VMResources, bool) {
-	n.mu.RLock()
-	defer n.mu.RUnlock()
-
-	res, ok := n.resources[vmid]
-	return res, ok
-}
-
 func (n *Notifier) pollAndBroadcast(ctx context.Context) error {
 	vms, err := n.px.GetVMs(ctx)
 	if err != nil {
@@ -170,14 +159,11 @@ func (n *Notifier) pollAndBroadcast(ctx context.Context) error {
 	}
 
 	next := make(map[int]string, len(vms))
-	nextResources := make(map[int]VMResources, len(vms))
 	for _, vm := range vms {
 		next[vm.VMID] = vm.Status
-		nextResources[vm.VMID] = FromGuest(vm)
 	}
 
 	n.mu.Lock()
-	n.resources = nextResources
 
 	if statusesEqual(n.last, next) {
 		n.mu.Unlock()
@@ -187,7 +173,6 @@ func (n *Notifier) pollAndBroadcast(ctx context.Context) error {
 	n.last = next
 	event := Event{
 		Type:      "vm.statuses.changed",
-		Statuses:  cloneStatuses(next),
 		Timestamp: time.Now().UTC(),
 	}
 	n.mu.Unlock()

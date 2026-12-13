@@ -95,7 +95,7 @@ func TestRunFailedPodProvisionCleanupWaitsBeforeDelete(t *testing.T) {
 		}
 	}
 	if indexOf(events, "inventory:"+itemID.String()) < 0 {
-		t.Fatalf("expected inventory delete for synced VM, events=%v", events)
+		t.Fatalf("expected inventory delete for recorded VM, events=%v", events)
 	}
 	if indexOf(events, "folder") < 0 {
 		t.Fatalf("expected folder delete, events=%v", events)
@@ -248,7 +248,7 @@ func TestRunFailedPodProvisionCleanupEmptyMapDeletesFolder(t *testing.T) {
 	}
 }
 
-func TestRunFailedPodProvisionCleanupFolderPlanCatchesSyncedGuestsAndPools(t *testing.T) {
+func TestRunFailedPodProvisionCleanupFolderPlanCatchesRecordedGuestsAndPools(t *testing.T) {
 	folderID := uuid.New()
 
 	var (
@@ -258,14 +258,14 @@ func TestRunFailedPodProvisionCleanupFolderPlanCatchesSyncedGuestsAndPools(t *te
 		folderDeleted  atomic.Bool
 	)
 
-	syncedVM := inventory.FolderDeletionVM{Node: "node-a", VMID: 500, GuestType: "lxc", Name: "synced-ct"}
+	recordedVM := inventory.FolderDeletionVM{Node: "node-a", VMID: 500, GuestType: "lxc", Name: "recorded-ct"}
 	cbs := failedPodProvisionCleanupCallbacks{
 		buildFolderPlan: func(ctx context.Context, id uuid.UUID) (inventory.FolderDeletionPlan, error) {
 			if id != folderID {
 				t.Fatalf("buildFolderPlan folderID = %s, want %s", id, folderID)
 			}
 			return inventory.FolderDeletionPlan{
-				ProxmoxVMs:   []inventory.FolderDeletionVM{syncedVM},
+				ProxmoxVMs:   []inventory.FolderDeletionVM{recordedVM},
 				ProxmoxPools: []string{"Pods/Lab/a0-Virtual-Machines", "Pods/Lab"},
 			}, nil
 		},
@@ -291,8 +291,8 @@ func TestRunFailedPodProvisionCleanupFolderPlanCatchesSyncedGuestsAndPools(t *te
 		t.Fatalf("cleanup error = %v", err)
 	}
 
-	if len(deletedVMIDs) != 1 || deletedVMIDs[0] != syncedVM.VMID {
-		t.Fatalf("deletedVMIDs = %v, want [%d]", deletedVMIDs, syncedVM.VMID)
+	if len(deletedVMIDs) != 1 || deletedVMIDs[0] != recordedVM.VMID {
+		t.Fatalf("deletedVMIDs = %v, want [%d]", deletedVMIDs, recordedVM.VMID)
 	}
 	if len(deletedPoolIDs) != 2 {
 		t.Fatalf("deletedPoolIDs = %v, want 2 pools", deletedPoolIDs)

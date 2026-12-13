@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/MaxwellCaron/kamino/database"
+	"github.com/MaxwellCaron/kamino/internal/proxmoxinventory"
 	"github.com/google/uuid"
 )
 
@@ -26,7 +27,7 @@ func (h *PodsHandler) hydratePublishedPodClones(
 		cloneIDs = append(cloneIDs, s.ID)
 	}
 
-	statusByClone, err := h.clonedPodRuntimeStatusByCloneIDs(ctx, q, cloneIDs)
+	runtimeByClone, err := h.cloneRuntimeByID(ctx, q, cloneIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -58,9 +59,9 @@ func (h *PodsHandler) hydratePublishedPodClones(
 			},
 			ClonedAt:  s.CreatedAt.Time,
 			UpdatedAt: s.UpdatedAt.Time,
-			Status:    statusByClone[s.ID],
+			Status:    runtimeByClone[s.ID].status,
 			Network:   network,
-			VMCount:   int32(s.VmCount),
+			VMCount:   runtimeByClone[s.ID].vmCount,
 			QuestionSummary: newPodQuestionSummaryResponse(
 				s.QuestionTotal,
 				s.QuestionAnswered,
@@ -71,14 +72,26 @@ func (h *PodsHandler) hydratePublishedPodClones(
 	return response, nil
 }
 
-func (h *PodsHandler) unavailableTemplates(ctx context.Context, q *database.Queries, ids []uuid.UUID) (map[uuid.UUID]bool, error) {
+func (h *PodsHandler) publishedTemplates(ctx context.Context, q *database.Queries, ids []uuid.UUID) (map[uuid.UUID]bool, map[uuid.UUID]proxmoxinventory.Item, error) {
 	rows, err := q.ListPodTemplateReferences(ctx, database.ListPodTemplateReferencesParams{PodIds: ids, RouterTemplateID: h.RouterTemplateItemID})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	snapshot, err := h.Authz.Native.List(ctx)
+	snapshot, err := h.Authz.Resources.List(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	templateIDs := make([]uuid.UUID, 0, len(rows))
+	for _, row := range rows {
+		templateIDs = append(templateIDs, row.ItemID)
+	}
+	items, err := h.Authz.Resources.VerifiedGuests(ctx, snapshot, templateIDs)
+	if err != nil {
+		return nil, nil, err
+	}
+	// The configured router acquires its first identity pin during provisioning.
+	if router, err := snapshot.Item(h.RouterTemplateItemID); err == nil && router.Guest != nil && router.UpstreamUUID == uuid.Nil {
+		items[router.ID] = router
 	}
 	unavailable := make(map[uuid.UUID]bool, len(ids))
 	for _, id := range ids {
@@ -88,12 +101,11 @@ func (h *PodsHandler) unavailableTemplates(ctx context.Context, q *database.Quer
 		delete(unavailable, row.PodID)
 	}
 	for _, row := range rows {
-		item, err := snapshot.Item(row.ItemID)
-		if err != nil || item.Guest == nil || !item.Guest.IsTemplate() {
+		if item, ok := items[row.ItemID]; !ok || !item.Guest.IsTemplate() {
 			unavailable[row.PodID] = true
 		}
 	}
-	return unavailable, nil
+	return unavailable, items, nil
 }
 
 func (h *PodsHandler) hydrateCatalogSummaries(
@@ -110,7 +122,7 @@ func (h *PodsHandler) hydrateCatalogSummaries(
 		podIDs = append(podIDs, pod.ID)
 	}
 
-	unavailable, err := h.unavailableTemplates(ctx, q, podIDs)
+	unavailable, _, err := h.publishedTemplates(ctx, q, podIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -149,7 +161,7 @@ func (h *PodsHandler) hydrateCatalogDetail(
 ) (catalogPodDetailResponse, error) {
 	podIDs := []uuid.UUID{base.ID}
 
-	unavailable, err := h.unavailableTemplates(ctx, q, podIDs)
+	unavailable, _, err := h.publishedTemplates(ctx, q, podIDs)
 	if err != nil {
 		return catalogPodDetailResponse{}, err
 	}
@@ -226,7 +238,7 @@ func (h *PodsHandler) hydratePublishedPods(
 		podIDs = append(podIDs, pod.ID)
 	}
 
-	unavailable, err := h.unavailableTemplates(ctx, q, podIDs)
+	unavailable, templates, err := h.publishedTemplates(ctx, q, podIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -257,7 +269,11 @@ func (h *PodsHandler) hydratePublishedPods(
 	}
 	vmsByPod := make(map[uuid.UUID][]publishedPodVMResponse, len(bases))
 	for _, row := range vms {
-		vmsByPod[row.PodID] = append(vmsByPod[row.PodID], publishedVMFromRow(row))
+		templateID := row.SourceInventoryItemID
+		if row.IsRouter {
+			templateID = h.RouterTemplateItemID
+		}
+		vmsByPod[row.PodID] = append(vmsByPod[row.PodID], publishedVMFromRow(row, templates[templateID]))
 	}
 
 	taskIDs := make([]uuid.UUID, 0, len(taskRows))

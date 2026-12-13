@@ -250,27 +250,6 @@ candidate AS (
     ORDER BY choices.priority, choices.network_number
     LIMIT 1
 ),
-allocation AS (
-    INSERT INTO pod_network_allocations (
-        network_number,
-        kind,
-        network_profile_key,
-        clone_target_key,
-        allocation_batch_id,
-        allocation_batch_start,
-        folder_id
-    )
-    SELECT
-        candidate.network_number,
-        'published_clone',
-        $7,
-        $1,
-        $2,
-        candidate.network_start,
-        $8
-    FROM candidate
-    RETURNING id, network_number
-),
 inserted AS (
     INSERT INTO cloned_pods (
         id,
@@ -282,14 +261,14 @@ inserted AS (
         clone_target_key
     )
     SELECT
+        $7,
+        $8,
         $9,
         $10,
+        candidate.network_number,
         $11,
-        $8,
-        allocation.network_number,
-        $7,
         $1
-    FROM allocation
+    FROM candidate
     RETURNING
         id,
         pod_id,
@@ -301,11 +280,26 @@ inserted AS (
         created_at,
         updated_at
 ),
-_link AS (
-    UPDATE pod_network_allocations AS pna
-    SET cloned_pod_id = inserted.id
-    FROM inserted, allocation
-    WHERE pna.id = allocation.id
+allocation AS (
+    INSERT INTO pod_network_allocations (
+        network_number,
+        kind,
+        network_profile_key,
+        clone_target_key,
+        allocation_batch_id,
+        allocation_batch_start,
+        folder_id, cloned_pod_id
+    )
+    SELECT
+        candidate.network_number,
+        'published_clone',
+        $11,
+        $1,
+        $2,
+        candidate.network_start,
+        inserted.folder_id, inserted.id
+    FROM candidate JOIN inserted ON inserted.network_number = candidate.network_number
+    RETURNING id, network_number
 )
 SELECT
     id,
@@ -327,11 +321,11 @@ type InsertClonedPodParams struct {
 	MaxNetworkNumber     int32      `json:"max_network_number"`
 	AllocationBatchSize  int32      `json:"allocation_batch_size"`
 	AllocationBatchIndex int32      `json:"allocation_batch_index"`
-	NetworkProfileKey    *string    `json:"network_profile_key"`
-	FolderID             uuid.UUID  `json:"folder_id"`
 	ID                   uuid.UUID  `json:"id"`
 	PodID                uuid.UUID  `json:"pod_id"`
 	UserPrincipalID      uuid.UUID  `json:"user_principal_id"`
+	FolderID             uuid.UUID  `json:"folder_id"`
+	NetworkProfileKey    string     `json:"network_profile_key"`
 }
 
 type InsertClonedPodRow struct {
@@ -354,11 +348,11 @@ func (q *Queries) InsertClonedPod(ctx context.Context, arg InsertClonedPodParams
 		arg.MaxNetworkNumber,
 		arg.AllocationBatchSize,
 		arg.AllocationBatchIndex,
-		arg.NetworkProfileKey,
-		arg.FolderID,
 		arg.ID,
 		arg.PodID,
 		arg.UserPrincipalID,
+		arg.FolderID,
+		arg.NetworkProfileKey,
 	)
 	var i InsertClonedPodRow
 	err := row.Scan(
@@ -447,59 +441,6 @@ func (q *Queries) ListAccessibleClonedPodSummariesByPodIDs(ctx context.Context, 
 	return items, nil
 }
 
-const listClonedPodRuntimeVMsByCloneIDs = `-- name: ListClonedPodRuntimeVMsByCloneIDs :many
-SELECT
-    cpv.cloned_pod_id,
-    cpv.inventory_item_id,
-    ii.name,
-    pv.node,
-    pv.vmid,
-    cpv.sort_order
-FROM cloned_pod_vms cpv
-JOIN inventory_items ii
-  ON ii.id = cpv.inventory_item_id
-LEFT JOIN proxmox_vms pv
-  ON pv.inventory_item_id = cpv.inventory_item_id AND pv.observation_status = 'present'
-WHERE cpv.cloned_pod_id = ANY($1::UUID[])
-ORDER BY cpv.cloned_pod_id, cpv.sort_order ASC
-`
-
-type ListClonedPodRuntimeVMsByCloneIDsRow struct {
-	ClonedPodID     uuid.UUID `json:"cloned_pod_id"`
-	InventoryItemID uuid.UUID `json:"inventory_item_id"`
-	Name            string    `json:"name"`
-	Node            *string   `json:"node"`
-	Vmid            *int32    `json:"vmid"`
-	SortOrder       int32     `json:"sort_order"`
-}
-
-func (q *Queries) ListClonedPodRuntimeVMsByCloneIDs(ctx context.Context, cloneIds []uuid.UUID) ([]ListClonedPodRuntimeVMsByCloneIDsRow, error) {
-	rows, err := q.db.Query(ctx, listClonedPodRuntimeVMsByCloneIDs, cloneIds)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListClonedPodRuntimeVMsByCloneIDsRow
-	for rows.Next() {
-		var i ListClonedPodRuntimeVMsByCloneIDsRow
-		if err := rows.Scan(
-			&i.ClonedPodID,
-			&i.InventoryItemID,
-			&i.Name,
-			&i.Node,
-			&i.Vmid,
-			&i.SortOrder,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listClonedPodSummariesByPodID = `-- name: ListClonedPodSummariesByPodID :many
 SELECT
     cp.id,
@@ -520,15 +461,12 @@ SELECT
     cp.clone_target_key,
     cp.created_at,
     cp.updated_at,
-    COUNT(DISTINCT cpv.inventory_item_id)::int AS vm_count,
     COUNT(DISTINCT question.id)::int AS question_total,
     COUNT(DISTINCT answer.source_question_id)
         FILTER (WHERE answer.is_correct)::int AS question_answered
 FROM cloned_pods cp
 JOIN principals p
   ON p.id = cp.user_principal_id
-LEFT JOIN cloned_pod_vms cpv
-  ON cpv.cloned_pod_id = cp.id
 LEFT JOIN published_pod_tasks task
   ON task.pod_id = cp.pod_id
 LEFT JOIN published_pod_task_questions question
@@ -567,7 +505,6 @@ type ListClonedPodSummariesByPodIDRow struct {
 	CloneTargetKey    string             `json:"clone_target_key"`
 	CreatedAt         pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt         pgtype.Timestamptz `json:"updated_at"`
-	VmCount           int32              `json:"vm_count"`
 	QuestionTotal     int32              `json:"question_total"`
 	QuestionAnswered  int32              `json:"question_answered"`
 }
@@ -594,7 +531,6 @@ func (q *Queries) ListClonedPodSummariesByPodID(ctx context.Context, podID uuid.
 			&i.CloneTargetKey,
 			&i.CreatedAt,
 			&i.UpdatedAt,
-			&i.VmCount,
 			&i.QuestionTotal,
 			&i.QuestionAnswered,
 		); err != nil {
@@ -660,9 +596,6 @@ SELECT
     pod_id,
     source_inventory_item_id,
     name,
-    cpu_count,
-    memory_mb,
-    disk_gb,
     role_id,
     is_router,
     segment_key,
@@ -678,9 +611,6 @@ type ListPublishedPodVMsForCloneRow struct {
 	PodID                 uuid.UUID `json:"pod_id"`
 	SourceInventoryItemID uuid.UUID `json:"source_inventory_item_id"`
 	Name                  string    `json:"name"`
-	CpuCount              int32     `json:"cpu_count"`
-	MemoryMb              int32     `json:"memory_mb"`
-	DiskGb                float64   `json:"disk_gb"`
 	RoleID                string    `json:"role_id"`
 	IsRouter              bool      `json:"is_router"`
 	SegmentKey            *string   `json:"segment_key"`
@@ -702,9 +632,6 @@ func (q *Queries) ListPublishedPodVMsForClone(ctx context.Context, podID uuid.UU
 			&i.PodID,
 			&i.SourceInventoryItemID,
 			&i.Name,
-			&i.CpuCount,
-			&i.MemoryMb,
-			&i.DiskGb,
 			&i.RoleID,
 			&i.IsRouter,
 			&i.SegmentKey,

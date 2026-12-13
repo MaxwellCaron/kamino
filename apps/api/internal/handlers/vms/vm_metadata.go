@@ -144,7 +144,7 @@ func (h *VMHandler) UpdateNotes(c *gin.Context) {
 			TargetKind:       "vm",
 			InventoryItemID:  &target.ItemID,
 		})
-		c.JSON(http.StatusOK, gin.H{"ok": true, "synced": true})
+		c.JSON(http.StatusOK, gin.H{"ok": true})
 		return true
 	})
 }

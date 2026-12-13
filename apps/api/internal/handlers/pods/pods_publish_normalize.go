@@ -35,13 +35,11 @@ type normalizedPublishPodVM struct {
 	RequestInventoryItemID uuid.UUID
 	SourceInventoryItemID  uuid.UUID
 	Name                   string
-	CPUCount               int32
-	MemoryGB               int32
-	StorageGB              int32
-	RoleID                 string
-	IsRouter               bool
-	SegmentKey             *string
-	HostOctet              *int32
+
+	RoleID     string
+	IsRouter   bool
+	SegmentKey *string
+	HostOctet  *int32
 }
 
 type normalizedPublishPodTask struct {
@@ -315,9 +313,6 @@ func (h *PodsHandler) replacePublishedPodChildren(
 				PodID:                 req.ID,
 				SourceInventoryItemID: vm.SourceInventoryItemID,
 				Name:                  vm.Name,
-				CpuCount:              vm.CPUCount,
-				MemoryMb:              vm.MemoryGB * 1024,
-				DiskGb:                float64(vm.StorageGB),
 				RoleID:                vm.RoleID,
 				IsRouter:              vm.IsRouter,
 				SegmentKey:            vm.SegmentKey,
@@ -335,9 +330,6 @@ func (h *PodsHandler) replacePublishedPodChildren(
 			PodID:                 req.ID,
 			SourceInventoryItemID: vm.SourceInventoryItemID,
 			Name:                  vm.Name,
-			CpuCount:              vm.CPUCount,
-			MemoryMb:              vm.MemoryGB * 1024,
-			DiskGb:                float64(vm.StorageGB),
 			RoleID:                vm.RoleID,
 			IsRouter:              vm.IsRouter,
 			SegmentKey:            vm.SegmentKey,

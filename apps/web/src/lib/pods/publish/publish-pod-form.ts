@@ -38,9 +38,9 @@ const podImageUrlSchema = z
 const publishPodVmSchema = z.object({
   id: z.string().min(1),
   name: z.string().trim().min(1),
-  cpuCount: z.number().int().min(1),
-  memoryGb: z.number().int().min(1),
-  storageGb: z.number().int().min(1),
+  cpuCount: z.number().int().min(1).nullable(),
+  memoryGb: z.number().int().min(1).nullable(),
+  storageGb: z.number().int().min(1).nullable(),
   is_router: z.boolean().optional(),
   segment_key: z.string().nullable().optional(),
   host_octet: z

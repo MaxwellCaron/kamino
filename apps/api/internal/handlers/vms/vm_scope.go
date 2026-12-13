@@ -9,6 +9,7 @@ import (
 	"github.com/MaxwellCaron/kamino/database"
 	"github.com/MaxwellCaron/kamino/internal/handlers/httpx"
 	"github.com/MaxwellCaron/kamino/internal/podnetwork"
+	"github.com/MaxwellCaron/kamino/internal/proxmoxinventory"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -23,12 +24,10 @@ type VMNetworkScope struct {
 }
 
 type podNetworkScopeReader interface {
-	GetPodNetworkScopeForInventoryItem(ctx context.Context, inventoryItemID uuid.UUID) (database.GetPodNetworkScopeForInventoryItemRow, error)
+	GetPodNetworkScopeForInventoryItem(ctx context.Context, inventoryItemID uuid.UUID) (proxmoxinventory.PodNetworkScope, error)
 }
 
-var _ podNetworkScopeReader = (*database.Queries)(nil)
-
-func allocationCloneTarget(allocation database.GetPodNetworkScopeForInventoryItemRow) (podnetwork.Target, error) {
+func allocationCloneTarget(allocation proxmoxinventory.PodNetworkScope) (podnetwork.Target, error) {
 	if allocation.LanVnet == nil ||
 		allocation.WanBridge == nil ||
 		allocation.WanSubnet == nil {

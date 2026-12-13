@@ -1,4 +1,4 @@
-package nativeinventory
+package proxmoxinventory
 
 import (
 	"context"
@@ -25,7 +25,7 @@ func ticket(user string) context.Context {
 	})
 }
 
-func TestConcurrentNativeInventoryPilot(t *testing.T) {
+func TestConcurrentInventoryReads(t *testing.T) {
 	const users, guestCount = 32, 1200
 	guests := make([]proxmox.VM, guestCount)
 	for n := range guests {
@@ -55,7 +55,7 @@ func TestConcurrentNativeInventoryPilot(t *testing.T) {
 	}))
 	defer srv.Close()
 	var db *pgxpool.Pool
-	if os.Getenv("KAMINO_SYNC_TEST_DATABASE_URL") != "" {
+	if os.Getenv("KAMINO_TEST_DATABASE_URL") != "" {
 		db = handlertest.NewTestDatabase(t, "../../database/schema/schema.sql")
 	}
 	s := New(proxmox.NewHTTPTestClient(srv), db)
@@ -169,7 +169,7 @@ func TestSessionIsolationMoveAndRevocation(t *testing.T) {
 	revoked.Store(true)
 	item, err = s.AuthorizedItem(student, id)
 	if err != nil || len(item.Privileges) != 0 {
-		t.Fatalf("cached native grants survived group revocation: %v", err)
+		t.Fatalf("cached grants survived group revocation: %v", err)
 	}
 	statuses, err := s.VisibleStatuses(student)
 	if err != nil || len(statuses) != 0 {
@@ -177,11 +177,11 @@ func TestSessionIsolationMoveAndRevocation(t *testing.T) {
 	}
 	item, err = s.AuthorizedItem(admin, id)
 	if _, ok := item.Privileges["VM.PowerMgmt"]; err != nil || !ok {
-		t.Fatal("independent native session lost access")
+		t.Fatal("independent Proxmox session lost access")
 	}
 }
 
-func TestNativeGuestReference(t *testing.T) {
+func TestGuestIdentityReference(t *testing.T) {
 	db := handlertest.NewTestDatabase(t, "../../database/schema/schema.sql")
 	ctx := ticket("root@pam")
 	var configs atomic.Int64
@@ -191,7 +191,7 @@ func TestNativeGuestReference(t *testing.T) {
 		var data any
 		switch r.URL.Path {
 		case "/api2/json/cluster/resources":
-			data = []proxmox.VM{{VMID: vmid, Node: "node1", Type: "qemu", Name: "native-guest", Pool: "Lab/Guests.one"}}
+			data = []proxmox.VM{{VMID: vmid, Node: "node1", Type: "qemu", Name: "test-guest", Pool: "Lab/Guests.one"}}
 		case "/api2/json/pools/":
 			if r.URL.Query().Get("poolid") != "Lab/Guests.one" {
 				t.Errorf("unexpected quota pool: %s", r.URL.RawQuery)
@@ -203,7 +203,7 @@ func TestNativeGuestReference(t *testing.T) {
 			data = map[string]any{"/": map[string]int{"VM.Audit": 1}}
 		case fmt.Sprintf("/api2/json/nodes/node1/qemu/%d/config", vmid):
 			configs.Add(1)
-			data = map[string]any{"name": "native-guest", "smbios1": "uuid=" + uid.String()}
+			data = map[string]any{"name": "test-guest", "smbios1": "uuid=" + uid.String()}
 		default:
 			t.Errorf("unexpected provider request: %s", r.URL.Path)
 			http.NotFound(w, r)
@@ -220,7 +220,7 @@ func TestNativeGuestReference(t *testing.T) {
 	if configs.Load() != 0 {
 		t.Fatal("browsing fetched config")
 	}
-	refs, err := database.New(db).ListNativeGuestReferences(ctx, []int32{vmid})
+	refs, err := database.New(db).ListGuestReferences(ctx, []int32{vmid})
 	if err != nil || len(refs) != 0 {
 		t.Fatalf("browse materialized guest: %+v, %v", refs, err)
 	}
@@ -246,14 +246,17 @@ func TestNativeGuestReference(t *testing.T) {
 		t.Fatalf("pin did not persist: %+v %v", pinned, err)
 	}
 	q := database.New(db)
+	if err := svc.EnsureFolder(ctx, ResourceID("/pool/Lab")); err != nil {
+		t.Fatal(err)
+	}
 	if err := q.UpdateInventoryFolderVMLimit(ctx, database.UpdateInventoryFolderVMLimitParams{ID: ResourceID("/pool/Lab"), VmLimit: new(int32(2))}); err != nil {
 		t.Fatal(err)
 	}
-	inherited, err := q.NativeFolderEffectiveLimit(ctx, "Lab/Guests.one")
+	inherited, err := q.EffectivePoolVMLimit(ctx, "Lab/Guests.one")
 	if err != nil || inherited != 2 {
-		t.Fatalf("native inherited quota=%d, error=%v", inherited, err)
+		t.Fatalf("inherited quota=%d, error=%v", inherited, err)
 	}
-	unrelated, err := q.NativeFolderEffectiveLimit(ctx, "Labs/Guests")
+	unrelated, err := q.EffectivePoolVMLimit(ctx, "Labs/Guests")
 	if err != nil || unrelated != 0 {
 		t.Fatalf("quota crossed path boundary: %d, %v", unrelated, err)
 	}

@@ -253,7 +253,7 @@ func (h *PodsHandler) Create(c *gin.Context) {
 						created[clone.VMID] = clone
 						createdMu.Unlock()
 					},
-					onSynced: func(clone clonedVM) {
+					onGuestRecorded: func(clone clonedVM) {
 						createdMu.Lock()
 						created[clone.VMID] = clone
 						createdMu.Unlock()

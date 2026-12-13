@@ -54,7 +54,7 @@ type vmAuthz interface {
 	GetVMRecord(ctx context.Context, itemID uuid.UUID) (authorization.VMRecord, error)
 	GetVMRecordForUpdate(ctx context.Context, itemID uuid.UUID) (authorization.VMRecord, error)
 	ResolveVMItems(ctx context.Context, principalID uuid.UUID, itemIDs []uuid.UUID, required authorization.Mask, lock bool) (map[uuid.UUID]authorization.VMItemAccess, error)
-	FilterVisibleStatuses(ctx context.Context, principalID uuid.UUID, statuses map[int]string) (map[int]string, error)
+	VisibleStatuses(ctx context.Context) (map[int]string, error)
 	IsManager(ctx context.Context, principalID uuid.UUID) (bool, error)
 }
 
@@ -104,13 +104,13 @@ func (h *VMHandler) runClaimedVMAction(
 // GetStatuses returns a map of vmid -> status directly from Proxmox.
 // GET /api/v1/vms/status
 func (h *VMHandler) GetStatuses(c *gin.Context) {
-	principalID, ok := httpx.CurrentPrincipalID(c)
+	_, ok := httpx.CurrentPrincipalID(c)
 	if !ok {
 		httpx.WriteUnauthorized(c)
 		return
 	}
 
-	filtered, err := h.Authz.FilterVisibleStatuses(c.Request.Context(), principalID, nil)
+	filtered, err := h.Authz.VisibleStatuses(c.Request.Context())
 	if err != nil {
 		httpx.WriteLoggedError(c, http.StatusInternalServerError, "failed to authorize VM statuses", "filter visible vm statuses", err)
 		return
@@ -150,8 +150,8 @@ func (h *VMHandler) GetResources(c *gin.Context) {
 }
 
 func (h *VMHandler) guestResources(ctx context.Context, target vmactions.Target) (*vmstatus.VMResources, error) {
-	if h.Service != nil && h.Service.Native != nil {
-		item, err := h.Service.Native.Resolve(ctx, target.ItemID)
+	if h.Service != nil && h.Service.Resources != nil {
+		item, err := h.Service.Resources.Resolve(ctx, target.ItemID)
 		if err != nil {
 			return nil, err
 		}

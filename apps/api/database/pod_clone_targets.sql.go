@@ -36,7 +36,7 @@ SELECT
     (SELECT count(*) FROM published_pods pp WHERE pp.clone_target_key = $1) AS published_pod_count,
     (SELECT count(*) FROM cloned_pods cp WHERE cp.clone_target_key = $1) AS cloned_pod_count,
     (SELECT count(*) FROM pod_network_allocations pna WHERE pna.clone_target_key = $1) AS allocation_count,
-    (SELECT count(*) FROM personal_pods pp2 WHERE pp2.clone_target_key = $1) AS personal_pod_count
+    (SELECT count(*) FROM pod_network_allocations pp2 WHERE pp2.kind = 'personal_pod' AND pp2.clone_target_key = $1) AS personal_pod_count
 `
 
 type CountPodCloneTargetReferencesRow struct {

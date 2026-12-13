@@ -181,7 +181,7 @@ func (r *PersonalPodRuntime) ProvisionRouter(ctx context.Context, req personalpo
 			onStarted: func(clone clonedVM) {
 				created[clone.VMID] = clone
 			},
-			onSynced: func(clone clonedVM) {
+			onGuestRecorded: func(clone clonedVM) {
 				created[clone.VMID] = clone
 			},
 		},
@@ -192,8 +192,8 @@ func (r *PersonalPodRuntime) ProvisionRouter(ctx context.Context, req personalpo
 	}
 
 	linkedRows, err := database.New(h.DB).SetPersonalPodRouterInventoryItem(ctx, database.SetPersonalPodRouterInventoryItemParams{
-		InventoryItemID: &clone.InventoryItemID,
-		PersonalPodID:   &req.PersonalPodID,
+		InventoryItemID: clone.InventoryItemID,
+		PersonalPodID:   req.PersonalPodID,
 	})
 	if err != nil || linkedRows != 1 {
 		if err == nil {

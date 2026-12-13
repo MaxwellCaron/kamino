@@ -12,7 +12,6 @@ import (
 	"github.com/MaxwellCaron/kamino/internal/handlers/httpx"
 	"github.com/MaxwellCaron/kamino/internal/handlers/inventoryview"
 	"github.com/MaxwellCaron/kamino/internal/handlers/vmaccess"
-
 	"github.com/MaxwellCaron/kamino/internal/names"
 	"github.com/MaxwellCaron/kamino/internal/proxmox"
 	"github.com/MaxwellCaron/kamino/internal/vmactions"
@@ -270,11 +269,12 @@ func (h *VMHandler) CloneVM(c *gin.Context) {
 				}
 			}
 
-			clonedItemID, err := h.Service.Native.RecordCreatedGuest(
+			clonedItemID, err := h.Service.Resources.RecordCreatedGuest(
 				c.Request.Context(),
 				targetNode,
 				newID,
 				upstreamUUID,
+				placement.PoolID,
 			)
 			if err != nil {
 				httpx.WriteLoggedError(c, http.StatusInternalServerError, fmt.Sprintf("Proxmox cloned VM %d on %s. The guest exists. Its Kamino identity reference could not be saved.", newID, targetNode), "sync cloned vm inventory metadata", err)

@@ -13,19 +13,14 @@ import (
 
 const getRealmSubjectIDs = `-- name: GetRealmSubjectIDs :many
 SELECT id FROM principals
-WHERE retired_at IS NULL AND provider_id = $1
-  AND principal_type = 'group' AND external_id = ANY($2::text[])
+WHERE retired_at IS NULL AND provider_type = 'proxmox'
+  AND principal_type = 'group' AND external_id = ANY($1::text[])
 UNION
-SELECT principal_id FROM reserved_principals WHERE reserved_key = 'all-users'
+SELECT id FROM principals WHERE reserved_key = 'all-users'
 `
 
-type GetRealmSubjectIDsParams struct {
-	ProviderID uuid.UUID `json:"provider_id"`
-	GroupNames []string  `json:"group_names"`
-}
-
-func (q *Queries) GetRealmSubjectIDs(ctx context.Context, arg GetRealmSubjectIDsParams) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, getRealmSubjectIDs, arg.ProviderID, arg.GroupNames)
+func (q *Queries) GetRealmSubjectIDs(ctx context.Context, groupNames []string) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, getRealmSubjectIDs, groupNames)
 	if err != nil {
 		return nil, err
 	}
@@ -42,53 +37,6 @@ func (q *Queries) GetRealmSubjectIDs(ctx context.Context, arg GetRealmSubjectIDs
 		return nil, err
 	}
 	return items, nil
-}
-
-const hasAnyInventoryPermission = `-- name: HasAnyInventoryPermission :one
-SELECT EXISTS (
-    SELECT 1
-    FROM inventory_items ii
-    CROSS JOIN LATERAL (
-        SELECT
-            gep.allowed_mask::BIGINT AS allowed_mask
-        FROM get_effective_permissions($1, ii.id) AS gep(allowed_mask, denied_mask)
-    ) AS perms
-    WHERE ii.kind = 'folder'
-      AND (perms.allowed_mask & $2::BIGINT) = $2::BIGINT
-)
-`
-
-type HasAnyInventoryPermissionParams struct {
-	PrincipalID  uuid.UUID `json:"principal_id"`
-	RequiredMask int64     `json:"required_mask"`
-}
-
-func (q *Queries) HasAnyInventoryPermission(ctx context.Context, arg HasAnyInventoryPermissionParams) (bool, error) {
-	row := q.db.QueryRow(ctx, hasAnyInventoryPermission, arg.PrincipalID, arg.RequiredMask)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
-}
-
-const hasInventoryPermission = `-- name: HasInventoryPermission :one
-SELECT has_permission(
-    $1,
-    $2,
-    $3
-)
-`
-
-type HasInventoryPermissionParams struct {
-	PrincipalID     uuid.UUID `json:"principal_id"`
-	InventoryItemID uuid.UUID `json:"inventory_item_id"`
-	RequiredMask    int64     `json:"required_mask"`
-}
-
-func (q *Queries) HasInventoryPermission(ctx context.Context, arg HasInventoryPermissionParams) (bool, error) {
-	row := q.db.QueryRow(ctx, hasInventoryPermission, arg.PrincipalID, arg.InventoryItemID, arg.RequiredMask)
-	var has_permission bool
-	err := row.Scan(&has_permission)
-	return has_permission, err
 }
 
 const listEffectiveManagementPermissionKeys = `-- name: ListEffectiveManagementPermissionKeys :many
@@ -111,31 +59,6 @@ func (q *Queries) ListEffectiveManagementPermissionKeys(ctx context.Context, sub
 			return nil, err
 		}
 		items = append(items, permission_key)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listEffectivePrincipalIDs = `-- name: ListEffectivePrincipalIDs :many
-SELECT ep.principal_id::UUID
-FROM get_user_effective_principals($1) AS ep(principal_id)
-`
-
-func (q *Queries) ListEffectivePrincipalIDs(ctx context.Context, principalID uuid.UUID) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, listEffectivePrincipalIDs, principalID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []uuid.UUID
-	for rows.Next() {
-		var ep_principal_id uuid.UUID
-		if err := rows.Scan(&ep_principal_id); err != nil {
-			return nil, err
-		}
-		items = append(items, ep_principal_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

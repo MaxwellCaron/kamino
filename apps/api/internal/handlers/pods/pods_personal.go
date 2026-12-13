@@ -17,9 +17,11 @@ import (
 const personalPodsFolderName = "Personal-Pods"
 
 type personalPodSummaryResponse struct {
-	ID       uuid.UUID                `json:"id"`
-	FolderID uuid.UUID                `json:"folder_id"`
-	Network  clonedPodNetworkResponse `json:"network"`
+	FolderAvailable bool                     `json:"folder_available"`
+	RouterAvailable bool                     `json:"router_available"`
+	ID              uuid.UUID                `json:"id"`
+	FolderID        uuid.UUID                `json:"folder_id"`
+	Network         clonedPodNetworkResponse `json:"network"`
 }
 
 type personalPodStatusResponse struct {
@@ -99,7 +101,24 @@ func (h *PodsHandler) GetPersonalPod(c *gin.Context) {
 			httpx.WriteLoggedError(c, http.StatusInternalServerError, "failed to load personal pod", "build personal pod network metadata", networkErr)
 			return
 		}
+		snapshot, err := h.Authz.Resources.List(c.Request.Context())
+		if err != nil {
+			httpx.WriteLoggedError(c, http.StatusBadGateway, "failed to check personal pod", "read pod inventory", err)
+			return
+		}
+		folder, folderErr := snapshot.Item(row.FolderID)
+		routerAvailable := false
+		if folderErr == nil && row.PersonalRouterID != nil {
+			routers, err := h.Authz.Resources.VerifiedGuests(c.Request.Context(), snapshot, []uuid.UUID{*row.PersonalRouterID})
+			if err != nil {
+				httpx.WriteLoggedError(c, http.StatusBadGateway, "failed to check personal pod router", "verify router identity", err)
+				return
+			}
+			router, ok := routers[*row.PersonalRouterID]
+			routerAvailable = ok && router.PoolID == folder.PoolID && !router.Guest.IsTemplate()
+		}
 		personalPod = &personalPodSummaryResponse{
+			FolderAvailable: folderErr == nil, RouterAvailable: routerAvailable,
 			ID:       row.ID,
 			FolderID: row.FolderID,
 			Network:  network,
