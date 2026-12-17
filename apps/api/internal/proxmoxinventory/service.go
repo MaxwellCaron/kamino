@@ -21,6 +21,10 @@ type provider interface {
 	UpdatePoolComment(context.Context, string, string) error
 	CreatePool(context.Context, string, *string) error
 	CountPoolGuests(context.Context, string) (int32, error)
+	PoolMembers(context.Context, string) ([]proxmox.PoolMember, error)
+	UpdatePoolMembers(context.Context, string, string, []string, bool) error
+	ACLRules(context.Context) ([]proxmox.AccessRule, error)
+	SetAccessRole(context.Context, string, string, string, string, bool, bool) error
 	GetPools(context.Context) ([]proxmox.Pool, error)
 	GetVMs(context.Context) ([]proxmox.VM, error)
 	EffectivePermissions(context.Context, string) (map[string]map[string]int, error)
@@ -43,6 +47,7 @@ type Item struct {
 type Snapshot struct {
 	Items    []Item
 	index    map[uuid.UUID]int
+	claimed  map[uuid.UUID]string
 	verified sync.Map
 	checks   singleflight.Group
 }
@@ -66,6 +71,7 @@ type Service struct {
 	cache      map[string]cacheEntry
 	generation uint64
 	flight     singleflight.Group
+	moving     sync.Mutex
 }
 
 func New(px provider, db *pgxpool.Pool) *Service {

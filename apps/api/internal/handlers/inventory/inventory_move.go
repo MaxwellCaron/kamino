@@ -1,6 +1,7 @@
 package inventory
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/MaxwellCaron/kamino/internal/handlers/httpx"
 	"github.com/MaxwellCaron/kamino/internal/handlers/inventoryview"
 	"github.com/MaxwellCaron/kamino/internal/handlers/vmaccess"
+	"github.com/MaxwellCaron/kamino/internal/proxmoxinventory"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 )
@@ -30,19 +32,19 @@ func (h *InventoryHandler) MoveItem(c *gin.Context) {
 		httpx.WriteInvalidRequest(c, "invalid request body")
 		return
 	}
-	h.moveGuests(c, []uuid.UUID{req.ItemID}, req.ParentID)
+	h.moveItems(c, []uuid.UUID{req.ItemID}, req.ParentID)
 }
 
 func (h *InventoryHandler) MoveItems(c *gin.Context) {
 	var req moveInventoryItemsRequest
 	if err := c.ShouldBindJSON(&req); err != nil || len(req.ItemIDs) == 0 {
-		httpx.WriteInvalidRequest(c, "select at least one guest and a destination")
+		httpx.WriteInvalidRequest(c, "select at least one item and a destination")
 		return
 	}
-	h.moveGuests(c, req.ItemIDs, req.ParentID)
+	h.moveItems(c, req.ItemIDs, req.ParentID)
 }
 
-func (h *InventoryHandler) moveGuests(c *gin.Context, ids []uuid.UUID, dest uuid.UUID) {
+func (h *InventoryHandler) moveItems(c *gin.Context, ids []uuid.UUID, dest uuid.UUID) {
 	principalID, ok := httpx.CurrentPrincipalID(c)
 	if !ok {
 		httpx.WriteUnauthorized(c)
@@ -59,6 +61,7 @@ func (h *InventoryHandler) moveGuests(c *gin.Context, ids []uuid.UUID, dest uuid
 		return
 	}
 	members := map[string][]string{}
+	var pools []proxmoxinventory.Item
 	seen := map[uuid.UUID]bool{}
 	for _, id := range ids {
 		if seen[id] {
@@ -71,8 +74,16 @@ func (h *InventoryHandler) moveGuests(c *gin.Context, ids []uuid.UUID, dest uuid
 			return
 		}
 		if item.Vmid == nil {
-			httpx.WriteInvalidRequest(c, "Proxmox pool IDs cannot be moved")
-			return
+			if !authorization.ActionMask(item).Has(authorization.MoveFolder) {
+				httpx.WriteForbidden(c)
+				return
+			}
+			if err := h.Service.EnsureFolderHasNoPodOperation(ctx, id); err != nil {
+				inventoryview.WriteInventoryError(c, err)
+				return
+			}
+			pools = append(pools, item)
+			continue
 		}
 		if !authorization.ActionMask(item).Has(authorization.MoveVM) {
 			httpx.WriteForbidden(c)
@@ -107,12 +118,30 @@ func (h *InventoryHandler) moveGuests(c *gin.Context, ids []uuid.UUID, dest uuid
 		}
 	}
 	for pool, vmids := range members {
-		if err := h.PX.MovePoolMembers(ctx, pool, vmids, target.PoolID == ""); err != nil {
+		if err := h.PX.UpdatePoolMembers(ctx, pool, "vms", vmids, target.PoolID == ""); err != nil {
 			writeProviderError(c, err)
 			return
 		}
 		h.Service.NotifyInventoryChanged(ctx, dest)
 		h.Audit.RecordSuccess(ctx, audit.EventParams{ActorPrincipalID: &principalID, ActionKind: "pool.move_members", TargetKind: "folder", InventoryItemID: &dest, Metadata: map[string]any{"vmids": vmids, "pool": pool, "remove": target.PoolID == ""}})
+	}
+	for _, pool := range pools {
+		to, err := h.Resources.MovePool(ctx, pool.ID, dest)
+		var moveErr *proxmoxinventory.PoolMoveError
+		if errors.As(err, &moveErr) {
+			status := http.StatusConflict
+			if moveErr.Forbidden {
+				status = http.StatusForbidden
+			}
+			c.JSON(status, gin.H{"error": moveErr.Message})
+			return
+		}
+		if err != nil {
+			writeProviderError(c, err)
+			return
+		}
+		h.Service.NotifyInventoryChanged(ctx, pool.ID)
+		h.Audit.RecordSuccess(ctx, audit.EventParams{ActorPrincipalID: &principalID, ActionKind: "pool.move", TargetKind: "folder", InventoryItemID: &pool.ID, Metadata: map[string]any{"from": pool.PoolID, "to": to}})
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }

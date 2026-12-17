@@ -106,22 +106,28 @@ export function InventoryTreeProvider({ children }: { children: ReactNode }) {
   const { handlePrimaryAction, treeNavigationItemIdRef } =
     useInventoryTreePrimaryAction()
 
-  const { tree, expandAll, collapseAll, revealItem, scrollToItemHandlerRef } =
-    useInventoryHeadlessTree({
-      children: displayChildren,
-      items: displayItems,
-      folderIds: sourceFolderIds,
-      isReadOnly: import.meta.env.DEV && inventoryTreeFixtureVmCount !== null,
-      isSearchActive,
-      searchExpandedItemIds: isSearchActive
-        ? filterResult.ancestorFolderIds
-        : NO_SEARCH_EXPANDED_ITEMS,
-      parentIds: displayParentIds,
-      onMove: handleMove,
-      onPrimaryAction: handlePrimaryAction,
-      selectedItemIds,
-      setSelectedItemIds,
-    })
+  const {
+    tree,
+    treeRevision,
+    expandAll,
+    collapseAll,
+    revealItem,
+    scrollToItemHandlerRef,
+  } = useInventoryHeadlessTree({
+    children: displayChildren,
+    items: displayItems,
+    folderIds: sourceFolderIds,
+    isReadOnly: import.meta.env.DEV && inventoryTreeFixtureVmCount !== null,
+    isSearchActive,
+    searchExpandedItemIds: isSearchActive
+      ? filterResult.ancestorFolderIds
+      : NO_SEARCH_EXPANDED_ITEMS,
+    parentIds: displayParentIds,
+    onMove: handleMove,
+    onPrimaryAction: handlePrimaryAction,
+    selectedItemIds,
+    setSelectedItemIds,
+  })
   const expandedItemIds = tree.getState().expandedItems
 
   const revealAndNavigateToItem = useInventoryTreeRevealNavigation({
@@ -161,6 +167,7 @@ export function InventoryTreeProvider({ children }: { children: ReactNode }) {
   const viewValue = useMemo(
     () => ({
       tree,
+      treeRevision,
       expandedItemIds,
       expandAll,
       collapseAll,
@@ -189,6 +196,7 @@ export function InventoryTreeProvider({ children }: { children: ReactNode }) {
       setSelectedItemIds,
       toggleFavorite,
       tree,
+      treeRevision,
     ]
   )
 

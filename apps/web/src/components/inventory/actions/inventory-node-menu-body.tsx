@@ -6,10 +6,6 @@ import type {
   FolderPowerTargets,
   InventoryPowerAction,
 } from "@/lib/inventory/actions/inventory-power-actions"
-import {
-  showSingleMutationToast,
-  showUnitMutationToast,
-} from "@/components/feedback/mutation-progress-toast"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import type { ApiTreeNode } from "@/lib/inventory/inventory-types"
 import { Delete01Icon } from "@hugeicons/core-free-icons"
@@ -20,11 +16,14 @@ import type { InventoryDialogsContextValue } from "@/lib/inventory/inventory-dia
 import { TemplateMenuItems } from "@/components/inventory/actions/template-menu-items"
 import { VmIcon } from "@/components/vms/vm-icon"
 import { VmMenuItems } from "@/components/inventory/actions/vm-menu-items"
+import { createInventoryDeleteItems } from "@/components/inventory/actions/inventory-delete-items"
 import { createInventoryPowerActionToastOptions } from "@/lib/inventory/actions/inventory-power-actions"
 import { formatVmReference } from "@/lib/vms/vm-reference"
 import { getFolderCapabilities } from "@/lib/inventory/inventory-capabilities"
-import { toast } from "sonner"
+import { runInventoryDelete } from "@/lib/inventory/actions/inventory-delete-items"
+import { showUnitMutationToast } from "@/components/feedback/mutation-progress-toast"
 import { useDeleteFolder } from "@/hooks/inventory/use-inventory-actions"
+import { useDeleteVM } from "@/hooks/vms/use-vm-actions"
 import { useInventoryDialogs } from "@/hooks/inventory/use-inventory-dialogs"
 import { useInventoryFavorites } from "@/hooks/inventory/use-inventory-favorites"
 import { vmStatusQueryOptions } from "@/lib/vms/vm-api"
@@ -41,6 +40,7 @@ export function InventoryNodeMenuBody({
   const queryClient = useQueryClient()
   const { favoriteIds, toggleFavorite } = useInventoryFavorites()
   const deleteFolderMutation = useDeleteFolder()
+  const deleteVmMutation = useDeleteVM()
   const {
     openConfirm,
     openCreateFolder,
@@ -57,22 +57,39 @@ export function InventoryNodeMenuBody({
   const { data: vmStatuses } = useQuery(vmStatusQueryOptions)
 
   function handleDeleteFolder() {
-    if (data.children?.length) {
-      toast.error("Move or remove the pool members before deleting this pool.")
-      return
-    }
+    const deleteItems = createInventoryDeleteItems({
+      roots: [data],
+      getVmStatus: (node) => (node.vm ? vmStatuses?.[node.vm.vmid] : undefined),
+    })
+
     openConfirm({
       title: `Delete pool "${data.name}"?`,
       icon: Delete01Icon,
-      description: "Proxmox can delete an empty pool.",
+      description: null,
+      body: <InventoryDeleteConfirmItems items={deleteItems} />,
       actionLabel: "Delete",
       variant: "destructive",
       onConfirm: () => {
-        showSingleMutationToast({
-          title: "Deleting pool",
-          name: data.name,
-          promise: deleteFolderMutation.mutateAsync({ id: itemId }),
-          successDescription: "Deleted",
+        showUnitMutationToast({
+          title: `Deleting pool "${data.name}"`,
+          units: [
+            {
+              items: deleteItems.map(({ id, name, successDescription }) => ({
+                id,
+                name,
+                successDescription,
+              })),
+              run: (report) =>
+                runInventoryDelete({
+                  roots: [data],
+                  deleteVm: (id) =>
+                    deleteVmMutation.mutateAsync({ itemIds: [id] }),
+                  deleteFolder: (id) =>
+                    deleteFolderMutation.mutateAsync({ id }),
+                  report,
+                }),
+            },
+          ],
         })
       },
     })

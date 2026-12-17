@@ -102,7 +102,7 @@ func (s *Service) CreatePool(ctx context.Context, parentID uuid.UUID, name strin
 	}
 	defer s.Invalidate()
 	return database.New(s.db).EnsurePoolReference(ctx, database.EnsurePoolReferenceParams{
-		ID: ResourceID("/pool/" + pool), PoolPath: pool, Name: name, Owned: true,
+		ID: snap.poolID(pool), PoolPath: pool, Name: name, Owned: true,
 	})
 }
 

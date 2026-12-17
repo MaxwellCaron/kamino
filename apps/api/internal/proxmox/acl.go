@@ -37,6 +37,18 @@ func (c *Client) AccessRoles(ctx context.Context) ([]AccessRole, error) {
 	return resp.Data, nil
 }
 
+// ACLRules lists every assignment, including API tokens, on paths where the caller has Permissions.Modify.
+func (c *Client) ACLRules(ctx context.Context) ([]AccessRule, error) {
+	var resp apiResponse[[]AccessRule]
+	if err := c.get(ctx, "/api2/json/access/acl", &resp); err != nil {
+		return nil, err
+	}
+	if resp.Data == nil {
+		return nil, errors.New("missing Proxmox ACL listing")
+	}
+	return resp.Data, nil
+}
+
 func (c *Client) AccessRules(ctx context.Context, path string) ([]AccessRule, error) {
 	direct, _, err := c.DirectoryACLRules(ctx, path, "")
 	return direct, err
@@ -45,15 +57,12 @@ func (c *Client) AccessRules(ctx context.Context, path string) ([]AccessRule, er
 // DirectoryACLRules includes visible upstream assignments for display. Effective rights
 // are resolved by Proxmox, including direct overrides and group membership.
 func (c *Client) DirectoryACLRules(ctx context.Context, path, pool string) ([]AccessRule, []AccessRule, error) {
-	var resp apiResponse[[]AccessRule]
-	if err := c.get(ctx, "/api2/json/access/acl", &resp); err != nil {
+	all, err := c.ACLRules(ctx)
+	if err != nil {
 		return nil, nil, err
 	}
-	if resp.Data == nil {
-		return nil, nil, errors.New("missing Proxmox ACL listing")
-	}
 	rules, upstream := []AccessRule{}, []AccessRule{}
-	for _, rule := range resp.Data {
+	for _, rule := range all {
 		if rule.Type != "user" && rule.Type != "group" {
 			continue
 		}

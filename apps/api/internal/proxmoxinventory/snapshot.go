@@ -14,10 +14,28 @@ func ResourceID(path string) uuid.UUID {
 	return uuid.NewSHA1(uuid.NameSpaceURL, []byte("kamino:proxmox:"+path))
 }
 
+// poolID returns the stable ID for a pool. A moved pool keeps its reference ID,
+// so a pool later created at its old path skips IDs already claimed elsewhere.
+func (s *Snapshot) poolID(pool string) uuid.UUID {
+	aclPath := "/"
+	if pool != "" {
+		aclPath = "/pool/" + pool
+	}
+	id := ResourceID(aclPath)
+	for n := 1; ; n++ {
+		if owner, ok := s.claimed[id]; !ok || owner == pool {
+			return id
+		}
+		id = ResourceID(aclPath + "#" + strconv.Itoa(n))
+	}
+}
+
 func build(pools []proxmox.Pool, guests []proxmox.VM, permissions map[string]map[string]int, folders []database.ListPoolReferencesRow, refs []database.ListGuestReferencesRow) *Snapshot {
+	out := &Snapshot{Items: make([]Item, 0, len(pools)+len(guests)+1), index: map[uuid.UUID]int{}, claimed: map[uuid.UUID]string{}}
 	anchors := map[string]database.ListPoolReferencesRow{}
 	for _, f := range folders {
 		anchors[f.PoolPath] = f
+		out.claimed[f.ID] = f.PoolPath
 	}
 	guestRefs := map[int]database.ListGuestReferencesRow{}
 	for _, r := range refs {
@@ -25,7 +43,6 @@ func build(pools []proxmox.Pool, guests []proxmox.VM, permissions map[string]map
 			guestRefs[int(r.Vmid)] = r
 		}
 	}
-	out := &Snapshot{Items: make([]Item, 0, len(pools)+len(guests)+1), index: map[uuid.UUID]int{}}
 	add := func(item Item) { out.index[item.ID] = len(out.Items); out.Items = append(out.Items, item) }
 	poolIDs := map[string]uuid.UUID{}
 	addPool := func(id, name, comment string) {
@@ -34,7 +51,7 @@ func build(pools []proxmox.Pool, guests []proxmox.VM, permissions map[string]map
 			aclPath = "/pool/" + id
 		}
 		r := Row{
-			ID:   ResourceID(aclPath),
+			ID:   out.poolID(id),
 			Kind: database.InventoryItemKindFolder,
 			Name: name,
 		}

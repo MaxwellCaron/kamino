@@ -88,33 +88,48 @@ func (c *Client) UpdatePoolComment(ctx context.Context, poolID, comment string) 
 	return c.put(ctx, "/api2/json/pools/", map[string]string{"poolid": poolID, "comment": comment}, nil)
 }
 
-func (c *Client) MovePoolMembers(ctx context.Context, poolID string, vmids []string, remove bool) error {
-	data := map[string]string{"poolid": poolID, "vms": strings.Join(vmids, ",")}
+// UpdatePoolMembers adds or removes members of one kind: "vms", "storage" or "network".
+func (c *Client) UpdatePoolMembers(ctx context.Context, poolID, kind string, ids []string, remove bool) error {
+	data := map[string]string{"poolid": poolID, kind: strings.Join(ids, ",")}
 	if remove {
 		data["delete"] = "1"
-	} else {
+	} else if kind == "vms" {
 		data["allow-move"] = "1"
 	}
 	return c.put(ctx, "/api2/json/pools/", data, nil)
+}
+
+type PoolMember struct {
+	Type    string `json:"type"`
+	VMID    int    `json:"vmid"`
+	Storage string `json:"storage"`
+	Network string `json:"network"`
+}
+
+// PoolMembers lists every member, including guests the caller cannot audit.
+func (c *Client) PoolMembers(ctx context.Context, poolID string) ([]PoolMember, error) {
+	var response apiResponse[[]struct {
+		Members []PoolMember `json:"members"`
+	}]
+	if err := c.get(ctx, poolEndpoint(poolID), &response); err != nil {
+		return nil, err
+	}
+	if len(response.Data) != 1 {
+		return nil, fmt.Errorf("missing details for pool %q", poolID)
+	}
+	return response.Data[0].Members, nil
 }
 
 func (c *Client) CountPoolGuests(ctx context.Context, poolID string) (int32, error) {
 	if poolID == "" {
 		return 0, errors.New("a Proxmox pool is required for guest quotas")
 	}
-	var response apiResponse[[]struct {
-		Members []struct {
-			Type string `json:"type"`
-		} `json:"members"`
-	}]
-	if err := c.get(ctx, poolEndpoint(poolID), &response); err != nil {
+	members, err := c.PoolMembers(ctx, poolID)
+	if err != nil {
 		return 0, err
 	}
-	if len(response.Data) != 1 {
-		return 0, fmt.Errorf("missing details for pool %q", poolID)
-	}
 	var count int32
-	for _, m := range response.Data[0].Members {
+	for _, m := range members {
 		if m.Type == "qemu" || m.Type == "lxc" {
 			count++
 		}

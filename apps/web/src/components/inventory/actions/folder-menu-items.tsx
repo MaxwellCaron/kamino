@@ -174,7 +174,7 @@ function FolderDeleteMenuItem({
       disabled={disabled}
     >
       <HugeiconsIcon icon={Delete01Icon} />
-      Delete Empty Pool
+      Delete
     </DropdownMenuItem>
   )
 }

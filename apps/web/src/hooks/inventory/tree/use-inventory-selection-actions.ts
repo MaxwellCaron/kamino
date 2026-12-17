@@ -7,6 +7,10 @@ import {
   collectPowerVmTargets,
   createInventoryPowerActionToastOptions,
 } from "@/lib/inventory/actions/inventory-power-actions"
+import {
+  getInventoryDeleteRoots,
+  runInventoryDelete,
+} from "@/lib/inventory/actions/inventory-delete-items"
 import { useConvertToTemplate, useDeleteVM } from "@/hooks/vms/use-vm-actions"
 import {
   useInventoryTreeDataContext,
@@ -61,22 +65,22 @@ export function useInventorySelectionActions() {
   const powerSelectionLabel = getVmSelectionLabel(powerVmItems)
   const templateSelectionLabel = getVmSelectionLabel(selectedVmItems)
 
+  const deleteRoots = getInventoryDeleteRoots([
+    ...selectedFolderItems,
+    ...selectedVmItems,
+  ])
   const deleteItems = createInventoryDeleteItems({
-    folderTargets: selectedFolderItems,
-    vmTargets: selectedVmItems,
-    getVmStatus: getStatus,
+    roots: deleteRoots,
+    getVmStatus: (node) => getStatus(node.id),
   })
-  const deleteTargetCount = selectedFolderItems.length + selectedVmItems.length
 
   const canDelete =
-    deleteTargetCount > 0 &&
-    selectedFolderItems.every(
-      (folder) =>
-        !folder.children?.length &&
-        hasDirectInventoryCapability(folder.permissions, "deleteFolder")
-    ) &&
-    selectedVmItems.every((item) =>
-      hasDirectInventoryCapability(item.permissions, "deleteVm")
+    deleteRoots.length > 0 &&
+    deleteRoots.every((item) =>
+      hasDirectInventoryCapability(
+        item.permissions,
+        item.kind === "folder" ? "deleteFolder" : "deleteVm"
+      )
     )
   const canPower =
     powerVmItems.length > 0 &&
@@ -187,39 +191,30 @@ export function useInventorySelectionActions() {
     showUnitMutationToast({
       title: `Deleting ${deleteItems.length} item${deleteItems.length === 1 ? "" : "s"}`,
       units: [
-        ...selectedFolderItems.map((folder) => ({
-          items: createInventoryDeleteItems({
-            folderTargets: [folder],
-            vmTargets: [],
-            getVmStatus: getStatus,
-          }).map(({ id, name, successDescription }) => ({
+        {
+          items: deleteItems.map(({ id, name, successDescription }) => ({
             id,
             name,
             successDescription,
           })),
-          run: async () => {
-            await deleteFolder.mutateAsync({ id: folder.id })
-          },
-        })),
-        ...selectedVmItems.map((item) => ({
-          items: [
-            {
-              id: item.id,
-              name: formatVmReference(item.vm.vmid, item.name),
-              successDescription: "Deleted",
-            },
-          ],
-          run: async () => {
-            const result = await deleteVm.mutateAsync({ itemIds: [item.id] })
-            return { failed: result.failed }
-          },
-        })),
+          run: (report) =>
+            runInventoryDelete({
+              roots: deleteRoots,
+              deleteVm: (id) => deleteVm.mutateAsync({ itemIds: [id] }),
+              deleteFolder: (id) => deleteFolder.mutateAsync({ id }),
+              report,
+            }),
+        },
       ],
       onSettled: (result) => {
-        if (result.failed.length === 0) {
+        const failedIds = new Set(result.failed.map((item) => item.id))
+        const failedRootIds = deleteRoots
+          .filter((item) => failedIds.has(item.id))
+          .map((item) => item.id)
+        if (failedRootIds.length === 0) {
           clearSelection()
         } else {
-          replaceSelection(result.failed.map((item) => item.id))
+          replaceSelection(failedRootIds)
         }
       },
     })

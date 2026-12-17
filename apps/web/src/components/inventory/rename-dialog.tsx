@@ -166,39 +166,40 @@ export function RenameDialog(props: RenameDialogProps) {
         }}
       >
         <FieldGroup>
-          <form.Field name="name">
-            {(field) => {
-              const isInvalid = isTouchedInvalid(field.state.meta)
+          {props.mode !== "rename-folder" && (
+            <form.Field name="name">
+              {(field) => {
+                const isInvalid = isTouchedInvalid(field.state.meta)
 
-              return (
-                <Field data-invalid={isInvalid}>
-                  <FieldLabel htmlFor="name">Name</FieldLabel>
-                  <Input
-                    id="name"
-                    readOnly={mode === "rename-folder"}
-                    placeholder={ui.placeholder}
-                    value={field.state.value}
-                    onChange={(event) =>
-                      field.handleChange(
-                        replaceWhitespaceWithHyphen(event.target.value)
-                      )
-                    }
-                    onBlur={field.handleBlur}
-                    aria-invalid={isInvalid}
-                    aria-errormessage={
-                      isInvalid ? "inventory-name-error" : undefined
-                    }
-                  />
-                  {isInvalid && (
-                    <FieldError
-                      id="inventory-name-error"
-                      errors={field.state.meta.errors}
+                return (
+                  <Field data-invalid={isInvalid}>
+                    <FieldLabel htmlFor="name">Name</FieldLabel>
+                    <Input
+                      id="name"
+                      placeholder={ui.placeholder}
+                      value={field.state.value}
+                      onChange={(event) =>
+                        field.handleChange(
+                          replaceWhitespaceWithHyphen(event.target.value)
+                        )
+                      }
+                      onBlur={field.handleBlur}
+                      aria-invalid={isInvalid}
+                      aria-errormessage={
+                        isInvalid ? "inventory-name-error" : undefined
+                      }
                     />
-                  )}
-                </Field>
-              )
-            }}
-          </form.Field>
+                    {isInvalid && (
+                      <FieldError
+                        id="inventory-name-error"
+                        errors={field.state.meta.errors}
+                      />
+                    )}
+                  </Field>
+                )
+              }}
+            </form.Field>
+          )}
           {props.mode === "rename-folder" && (
             <form.Field name="description">
               {(field) => {

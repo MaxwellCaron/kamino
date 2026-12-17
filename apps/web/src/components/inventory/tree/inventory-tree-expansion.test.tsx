@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import type { ApiTreeNode } from "../../../lib/inventory/inventory-types"
 import { InventoryPermissionKeys } from "../../../lib/inventory/inventory-permissions"
 import { InventoryTreeProvider } from "./inventory-tree-provider"
@@ -18,11 +18,12 @@ vi.mock("@tanstack/react-router", () => ({
   useParams: () => ({}),
 }))
 
+const { favorites } = vi.hoisted(() => ({
+  favorites: { favoriteIds: new Set<string>(), toggleFavorite: () => {} },
+}))
+
 vi.mock("../../../hooks/inventory/use-inventory-favorites", () => ({
-  useInventoryFavorites: () => ({
-    favoriteIds: new Set<string>(),
-    toggleFavorite: vi.fn(),
-  }),
+  useInventoryFavorites: () => favorites,
 }))
 
 vi.mock("../../../hooks/inventory/use-inventory-actions", () => ({
@@ -36,6 +37,26 @@ function ExpansionConsumer() {
   return (
     <>
       <output data-testid="expanded-items">{expandedItemIds.join(",")}</output>
+      <output data-testid="visible-items">
+        {tree
+          .getItems()
+          .map((item) => item.getItemName())
+          .join(",")}
+      </output>
+      <output data-testid="draggable-items">
+        {tree
+          .getItems()
+          .filter((item) => tree.getConfig().canDrag?.([item]))
+          .map((item) => item.getItemName())
+          .join(",")}
+      </output>
+      <output data-testid="drop-targets">
+        {tree
+          .getItems()
+          .filter((item) => tree.getConfig().canDrop?.([], { item }))
+          .map((item) => item.getItemName())
+          .join(",")}
+      </output>
       <button
         type="button"
         onClick={() => {
@@ -72,6 +93,7 @@ function renderInventoryTree() {
       </InventoryTreeProvider>
     </QueryClientProvider>
   )
+  return queryClient
 }
 
 describe("inventory tree expansion", () => {
@@ -91,5 +113,90 @@ describe("inventory tree expansion", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Collapse all" }))
     await waitFor(() => expect(expandedItems).toBeEmptyDOMElement())
+  })
+
+  it("shows items added by a tree refetch", async () => {
+    const queryClient = renderInventoryTree()
+    const visibleItems = screen.getByTestId("visible-items")
+    await waitFor(() => expect(visibleItems).toHaveTextContent("Folder"))
+
+    act(() => {
+      queryClient.setQueryData(
+        ["inventory", "tree"],
+        [
+          {
+            ...folder,
+            children: [
+              {
+                id: "folder-2",
+                name: "New Folder",
+                kind: "folder",
+                permissions: [InventoryPermissionKeys.view],
+              },
+            ],
+          },
+        ]
+      )
+    })
+
+    await waitFor(() =>
+      expect(visibleItems).toHaveTextContent("Folder,New Folder")
+    )
+  })
+
+  it("only moves items the user can move into pools they can allocate", async () => {
+    const queryClient = renderInventoryTree()
+    act(() => {
+      queryClient.setQueryData(
+        ["inventory", "tree"],
+        [
+          {
+            ...folder,
+            permissions: [InventoryPermissionKeys.moveVm],
+            children: [
+              {
+                id: "vm-1",
+                name: "Guest",
+                kind: "vm",
+                permissions: [InventoryPermissionKeys.moveVm],
+              },
+              {
+                id: "vm-2",
+                name: "Locked",
+                kind: "vm",
+                permissions: [InventoryPermissionKeys.view],
+              },
+              {
+                id: "folder-2",
+                name: "Read Only",
+                kind: "folder",
+                permissions: [InventoryPermissionKeys.view],
+              },
+              {
+                id: "folder-3",
+                name: "Movable",
+                kind: "folder",
+                permissions: [
+                  InventoryPermissionKeys.moveFolder,
+                  InventoryPermissionKeys.moveVm,
+                ],
+              },
+            ],
+          },
+        ]
+      )
+    })
+
+    await waitFor(() =>
+      expect(screen.getByTestId("visible-items")).toHaveTextContent(
+        "Folder,Guest,Locked,Read Only,Movable"
+      )
+    )
+    expect(screen.getByTestId("draggable-items")).toHaveTextContent(
+      /^Guest,Movable$/
+    )
+    expect(screen.getByTestId("drop-targets")).toHaveTextContent(
+      /^Folder,Movable$/
+    )
   })
 })

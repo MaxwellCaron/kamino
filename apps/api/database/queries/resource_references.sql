@@ -33,6 +33,14 @@ SELECT COALESCE((SELECT vm_limit FROM resource_references
         (pool_path = '' OR @pool_id::text = pool_path OR starts_with(@pool_id::text, pool_path || '/'))
     ORDER BY length(pool_path) DESC LIMIT 1), 0)::integer;
 
+-- name: DeletePoolReferencesAtPaths :exec
+DELETE FROM resource_references WHERE kind = 'folder' AND pool_path = ANY(@pool_paths::text[]);
+
+-- name: MovePoolReferences :exec
+UPDATE resource_references
+SET pool_path = @new_path::text || substr(pool_path, length(@old_path::text) + 1)
+WHERE pool_path = @old_path::text OR starts_with(pool_path, @old_path::text || '/');
+
 -- name: ClearDeletedPoolSettings :exec
 UPDATE resource_references SET owned = false, vm_limit = NULL
 WHERE id = @id AND kind = 'folder' AND pool_path = @pool_id;

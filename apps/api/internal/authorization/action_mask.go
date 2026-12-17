@@ -36,12 +36,17 @@ func ActionMask(item proxmoxinventory.Item) Mask {
 		if item.GlobalVMAllocate {
 			mask |= CreateVM
 		}
+		_, allocate := item.Privileges["Pool.Allocate"]
+		_, modify := item.Privileges["Permissions.Modify"]
+		if allocate && modify {
+			mask |= MoveFolder
+		}
 		if item.RootPoolAllocate {
 			mask |= CreateFolder
 		}
 		if item.Path == "/" {
 			mask |= View
-			mask &^= DeleteFolder | RenameFolder
+			mask &^= DeleteFolder | RenameFolder | MoveFolder
 			if !item.GlobalVMAllocate {
 				mask &^= CreateVM
 			}

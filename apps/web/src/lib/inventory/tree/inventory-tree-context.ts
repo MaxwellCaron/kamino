@@ -14,6 +14,7 @@ export interface InventoryTreeDataContextValue {
 
 export interface InventoryTreeViewContextValue {
   tree: TreeInstance<ApiTreeNode>
+  treeRevision: number
   expandedItemIds: Array<string>
   expandAll: () => void
   collapseAll: () => void

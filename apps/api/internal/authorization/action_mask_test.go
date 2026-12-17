@@ -20,7 +20,15 @@ func TestActionMenuUsesIndependentPrivileges(t *testing.T) {
 	}
 	pool := proxmoxinventory.Item{Path: "/pool/Lab", Row: proxmoxinventory.Row{Kind: database.InventoryItemKindFolder}, Privileges: map[string]int{"Pool.Allocate": 0}}
 	mask = ActionMask(pool)
-	if mask.Has(CreateFolder) || !mask.Has(DeleteFolder) {
+	if mask.Has(CreateFolder) || !mask.Has(DeleteFolder) || mask.Has(MoveFolder) {
 		t.Fatalf("nonpropagating allocation grant: %d", mask)
+	}
+	pool.Privileges["Permissions.Modify"] = 0
+	if !ActionMask(pool).Has(MoveFolder) {
+		t.Fatal("pool moves need allocation and permission management")
+	}
+	pool.Path = "/"
+	if ActionMask(pool).Has(MoveFolder) {
+		t.Fatal("the root pool cannot move")
 	}
 }

@@ -26,6 +26,15 @@ func (q *Queries) ClearDeletedPoolSettings(ctx context.Context, arg ClearDeleted
 	return err
 }
 
+const deletePoolReferencesAtPaths = `-- name: DeletePoolReferencesAtPaths :exec
+DELETE FROM resource_references WHERE kind = 'folder' AND pool_path = ANY($1::text[])
+`
+
+func (q *Queries) DeletePoolReferencesAtPaths(ctx context.Context, poolPaths []string) error {
+	_, err := q.db.Exec(ctx, deletePoolReferencesAtPaths, poolPaths)
+	return err
+}
+
 const effectivePoolVMLimit = `-- name: EffectivePoolVMLimit :one
 SELECT COALESCE((SELECT vm_limit FROM resource_references
     WHERE kind = 'folder' AND vm_limit IS NOT NULL AND
@@ -189,4 +198,20 @@ func (q *Queries) ListPoolReferences(ctx context.Context) ([]ListPoolReferencesR
 		return nil, err
 	}
 	return items, nil
+}
+
+const movePoolReferences = `-- name: MovePoolReferences :exec
+UPDATE resource_references
+SET pool_path = $1::text || substr(pool_path, length($2::text) + 1)
+WHERE pool_path = $2::text OR starts_with(pool_path, $2::text || '/')
+`
+
+type MovePoolReferencesParams struct {
+	NewPath string `json:"new_path"`
+	OldPath string `json:"old_path"`
+}
+
+func (q *Queries) MovePoolReferences(ctx context.Context, arg MovePoolReferencesParams) error {
+	_, err := q.db.Exec(ctx, movePoolReferences, arg.NewPath, arg.OldPath)
+	return err
 }

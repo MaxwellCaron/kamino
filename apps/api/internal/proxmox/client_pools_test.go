@@ -41,7 +41,7 @@ func TestNestedPoolMemberTransferUsesOneTicketedUpdate(t *testing.T) {
 	}))
 	defer srv.Close()
 	ctx := WithUserTicket(WithServiceCredentials(t.Context()), "session", TicketAuthResult{Ticket: "ticket", CSRF: "csrf", IssuedAt: time.Now()})
-	if err := NewHTTPTestClient(srv).MovePoolMembers(ctx, "Lab/Class", []string{"101", "102"}, false); err != nil {
+	if err := NewHTTPTestClient(srv).UpdatePoolMembers(ctx, "Lab/Class", "vms", []string{"101", "102"}, false); err != nil {
 		t.Fatal(err)
 	}
 	if calls != 1 {

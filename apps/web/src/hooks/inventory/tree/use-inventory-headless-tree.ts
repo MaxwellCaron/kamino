@@ -3,10 +3,7 @@ import type {
   ItemInstance,
   TreeInstance,
 } from "@headless-tree/core"
-import {
-  TREE_INDENT,
-  VIRTUAL_ROOT,
-} from "../../../lib/inventory/constants"
+import { TREE_INDENT, VIRTUAL_ROOT } from "../../../lib/inventory/constants"
 import {
   dragAndDropFeature,
   expandAllFeature,
@@ -22,6 +19,7 @@ import {
 } from "react"
 import type { ApiTreeNode } from "../../../lib/inventory/inventory-types"
 import { formatToastError } from "@/lib/format"
+import { hasDirectInventoryCapability } from "@/lib/inventory/inventory-capabilities"
 import { toast } from "sonner"
 import { useTree } from "@headless-tree/react"
 
@@ -70,24 +68,25 @@ function updateExpandedItems(
   tree.rebuildTree()
 }
 
+function canMoveItem(item: ItemInstance<ApiTreeNode>) {
+  const data = item.getItemData()
+  return hasDirectInventoryCapability(
+    data.permissions,
+    data.kind === "folder" ? "moveFolder" : "moveVm"
+  )
+}
+
 function getTopLevelDraggedItemIds(
   draggedItems: Array<ItemInstance<ApiTreeNode>>
 ): Array<string> {
-  const topLevelIds: Array<string> = []
-
-  for (const draggedItem of draggedItems) {
-    const isNested = draggedItems.some(
-      (candidate) =>
-        candidate.getId() !== draggedItem.getId() &&
-        draggedItem.isDescendentOf(candidate.getId())
+  return draggedItems
+    .filter(
+      (draggedItem) =>
+        !draggedItems.some((candidate) =>
+          draggedItem.isDescendentOf(candidate.getId())
+        )
     )
-
-    if (!isNested) {
-      topLevelIds.push(draggedItem.getId())
-    }
-  }
-
-  return topLevelIds
+    .map((item) => item.getId())
 }
 
 export function useInventoryHeadlessTree({
@@ -105,6 +104,7 @@ export function useInventoryHeadlessTree({
 }: UseInventoryHeadlessTreeOptions) {
   const scrollToItemHandlerRef = useRef<((itemId: string) => void) | null>(null)
   const previousItemsRef = useRef(items)
+  const [treeRevision, setTreeRevision] = useState(0)
 
   const [expandedItems, setExpandedItems] = useState<Array<string>>(() => {
     if (typeof window === "undefined") return []
@@ -212,10 +212,14 @@ export function useInventoryHeadlessTree({
     ],
     indent: TREE_INDENT,
     canReorder: false,
-    canDrag: (draggedItems) => !isReadOnly && draggedItems.length > 0,
+    canDrag: (draggedItems) =>
+      !isReadOnly && draggedItems.length > 0 && draggedItems.every(canMoveItem),
     canDrop: (_items, target) => {
       const data = target.item.getItemData()
-      return data.kind === "folder"
+      return (
+        data.kind === "folder" &&
+        hasDirectInventoryCapability(data.permissions, "moveVm")
+      )
     },
     onDrop: (draggedItems, target) => {
       try {
@@ -235,6 +239,8 @@ export function useInventoryHeadlessTree({
       expandedItems: effectiveExpandedItems,
       selectedItems: selectedItemIds,
     },
+    // Rebuilds run after consumers render and reuse the same state object.
+    setState: () => setTreeRevision((revision) => revision + 1),
     setExpandedItems: handleExpandedChange,
     setSelectedItems: (updater) => {
       setSelectedItemIds((prev) =>
@@ -335,5 +341,12 @@ export function useInventoryHeadlessTree({
     [items, parentIds, tree]
   )
 
-  return { tree, expandAll, collapseAll, revealItem, scrollToItemHandlerRef }
+  return {
+    tree,
+    treeRevision,
+    expandAll,
+    collapseAll,
+    revealItem,
+    scrollToItemHandlerRef,
+  }
 }
