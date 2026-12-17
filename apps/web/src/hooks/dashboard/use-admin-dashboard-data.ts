@@ -17,10 +17,12 @@ import {
   storagesQueryOptions,
 } from "@/lib/vms/proxmox-options-api"
 import { useQueries, useQuery } from "@tanstack/react-query"
-import type { ApiNode } from "@/lib/vms/vm-types"
 import { getPrincipalColumns } from "@/components/admin/admin-principal-columns"
+import { hasDirectInventoryCapability } from "@/lib/inventory/inventory-capabilities"
 import { inventoryTreeQueryOptions } from "@/lib/inventory/inventory-api"
+import { publishedPodsQueryOptions } from "@/lib/pods/publish-pod-api"
 import { useMemo } from "react"
+import { vnetsQueryOptions } from "@/lib/sdn/sdn-api"
 
 const EMPTY_STORAGE_SUMMARY: DashboardStorageSummary = {
   localByNode: new Map(),
@@ -28,59 +30,6 @@ const EMPTY_STORAGE_SUMMARY: DashboardStorageSummary = {
   localTotal: { total: 0, used: 0 },
   sharedTotal: { total: 0, used: 0 },
   clusterTotal: { total: 0, used: 0 },
-}
-
-function getAdminDashboardState({
-  adminStats,
-  inventoryError,
-  usersError,
-  groupsError,
-  isClusterCapacityLoading,
-  isGroupsLoading,
-  isInventoryLoading,
-  isUsersLoading,
-  nodesData,
-  nodesError,
-  storageSummary,
-}: {
-  adminStats: AdminStats | null
-  inventoryError: Error | null
-  usersError: Error | null
-  groupsError: Error | null
-  isClusterCapacityLoading: boolean
-  isGroupsLoading: boolean
-  isInventoryLoading: boolean
-  isUsersLoading: boolean
-  nodesData: Array<ApiNode> | undefined
-  nodesError: Error | null
-  storageSummary: DashboardStorageSummary | null
-}) {
-  const nodes = nodesData ?? []
-  const primaryStatsError = inventoryError ?? usersError ?? groupsError
-  const isLoading =
-    isUsersLoading ||
-    isGroupsLoading ||
-    isInventoryLoading ||
-    isClusterCapacityLoading
-  const isEmpty =
-    !isLoading &&
-    !primaryStatsError &&
-    !nodesError &&
-    adminStats !== null &&
-    Object.values(adminStats).every((value) => value === 0) &&
-    nodes.length === 0
-
-  return {
-    cluster: {
-      nodes,
-      storageSummary: storageSummary ?? EMPTY_STORAGE_SUMMARY,
-    },
-    state: {
-      error: primaryStatsError,
-      isEmpty,
-      isLoading,
-    },
-  }
 }
 
 export function useAdminDashboardData() {
@@ -104,6 +53,9 @@ export function useAdminDashboardData() {
     error: nodesError,
     isLoading: isNodesLoading,
   } = useQuery(nodesQueryOptions)
+
+  const vnets = useQuery(vnetsQueryOptions)
+  const publishedPods = useQuery(publishedPodsQueryOptions)
 
   const storageQueryOptions = useMemo(
     () => (nodesData ?? []).map((node) => storagesQueryOptions(node.node)),
@@ -129,27 +81,25 @@ export function useAdminDashboardData() {
     [groups, groupsError]
   )
 
-  const adminStats = useMemo<AdminStats | null>(() => {
-    if (
-      usersError ||
-      groupsError ||
-      inventoryError ||
-      !users ||
-      !groups ||
-      !inventoryTree
-    ) {
-      return null
-    }
-
-    const { folders, vms, templates } = countInventoryStats(inventoryTree)
-    return {
-      users: users.length,
-      groups: groups.length,
-      folders,
-      vms,
-      templates,
-    }
-  }, [users, groups, inventoryTree, usersError, groupsError, inventoryError])
+  const inventoryCounts = useMemo(
+    () => inventoryTree && countInventoryStats(inventoryTree),
+    [inventoryTree]
+  )
+  const stats: AdminStats = {
+    users: users?.length,
+    groups: groups?.length,
+    folders: inventoryCounts?.folders,
+    vms: inventoryCounts?.vms,
+    vnets: vnets.data?.length,
+    pods: publishedPods.data?.length,
+  }
+  const rootFolder = inventoryTree?.find((node) => node.kind === "folder")
+  const folderParentId = hasDirectInventoryCapability(
+    rootFolder?.permissions,
+    "createFolder"
+  )
+    ? rootFolder?.id
+    : undefined
 
   const storageSummary = useMemo(() => {
     if (nodesError || !nodesData) {
@@ -170,29 +120,35 @@ export function useAdminDashboardData() {
       nodesData.length > 0 &&
       storageQueries.some((query) => query.isLoading))
 
-  const dashboardState = getAdminDashboardState({
-    adminStats,
-    inventoryError,
-    usersError,
-    groupsError,
-    isClusterCapacityLoading,
-    isGroupsLoading,
-    isInventoryLoading,
-    isUsersLoading,
-    nodesData,
-    nodesError,
-    storageSummary,
-  })
+  const error =
+    inventoryError ??
+    usersError ??
+    groupsError ??
+    vnets.error ??
+    publishedPods.error
+  const isLoading =
+    isUsersLoading ||
+    isGroupsLoading ||
+    isInventoryLoading ||
+    vnets.isLoading ||
+    publishedPods.isLoading ||
+    isClusterCapacityLoading
+  const isEmpty =
+    !isLoading &&
+    !error &&
+    !nodesError &&
+    Object.values(stats).every((value) => value === 0) &&
+    nodesData?.length === 0
 
   return {
     cluster: {
       isCapacityLoading: isClusterCapacityLoading,
-      nodes: dashboardState.cluster.nodes,
+      nodes: nodesData ?? [],
       nodesError,
       storageError,
-      storageSummary: dashboardState.cluster.storageSummary,
+      storageSummary: storageSummary ?? EMPTY_STORAGE_SUMMARY,
     },
-    header: { stats: adminStats },
+    header: { stats, folderParentId },
     principals: {
       groupColumns,
       groupPreview,
@@ -203,6 +159,6 @@ export function useAdminDashboardData() {
       usersError,
       isUsersLoading,
     },
-    state: dashboardState.state,
+    state: { error, isEmpty, isLoading },
   }
 }

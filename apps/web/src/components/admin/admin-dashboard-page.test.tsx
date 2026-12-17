@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { screen, waitFor } from "@testing-library/react"
+import { fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { AdminDashboardPage } from "@/components/admin/admin-dashboard-page"
 import type { ApiClusterUsageHistoryResponse } from "@/lib/admin/admin-metrics-api"
 import type { ApiStorage } from "@/lib/vms/vm-types"
@@ -64,8 +64,41 @@ vi.mock("@/lib/admin/admin-metrics-api", () => ({
   }),
 }))
 
-vi.mock("@/components/admin/admin-dashboard-action-buttons", () => ({
-  AdminDashboardActionButtons: () => null,
+const { openCreateFolder, openCreateVm } = vi.hoisted(() => ({
+  openCreateFolder: vi.fn(),
+  openCreateVm: vi.fn(),
+}))
+
+vi.mock("@/hooks/inventory/use-inventory-dialogs", () => ({
+  useInventoryDialogs: () => ({ openCreateFolder, openCreateVm }),
+}))
+
+vi.mock("@/lib/sdn/sdn-api", () => ({
+  vnetsQueryOptions: {
+    queryKey: ["sdn", "vnets"],
+    queryFn: () => [{ vnet: "test" }],
+  },
+}))
+
+vi.mock("@/lib/pods/publish-pod-api", () => ({
+  publishedPodsQueryOptions: {
+    queryKey: ["pods", "published"],
+    queryFn: () => [
+      { status: "listed", clone_count: 3 },
+      { status: "unlisted", clone_count: 0 },
+    ],
+  },
+}))
+
+vi.mock("@/components/sdn/vnet-dialog", () => ({
+  VNetDialog: ({ open }: { open: boolean }) =>
+    open && <div role="dialog" aria-label="Create VNets" />,
+}))
+
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({ to, children }: { to: string; children: React.ReactNode }) => (
+    <a href={to}>{children}</a>
+  ),
 }))
 
 vi.mock("@/components/admin/admin-dashboard-principals-cards", () => ({
@@ -137,6 +170,55 @@ describe("AdminDashboardPage", () => {
     mockStoragesQueryFn.mockReset()
     mockClusterHistoryQueryFn.mockReset()
     resolveAdminDefaults()
+  })
+
+  it("shows resource counts with their create actions", async () => {
+    mockInventoryTreeQueryFn.mockResolvedValue([
+      {
+        id: "root",
+        kind: "folder",
+        permissions: ["createFolder"],
+        children: [
+          { kind: "vm", vm: { is_template: true } },
+          { kind: "vm", vm: { is_template: false } },
+        ],
+      },
+    ])
+    renderWithQueryClient(<AdminDashboardPage />)
+
+    const cards = await screen.findAllByRole("group")
+    expect(cards.map((card) => card.getAttribute("aria-label"))).toEqual([
+      "Users",
+      "Groups",
+      "Folders",
+      "VMs",
+      "VNets",
+      "Pods",
+    ])
+    await waitFor(() =>
+      expect(within(cards[5]).getByText("2")).toBeInTheDocument()
+    )
+    expect(within(cards[0]).queryByRole("button")).toBeNull()
+    expect(within(cards[1]).queryByRole("button")).toBeNull()
+    expect(within(cards[3]).getByText("1")).toBeInTheDocument()
+    expect(within(cards[4]).getByText("1")).toBeInTheDocument()
+    fireEvent.click(
+      within(cards[2]).getByRole("button", { name: "Create folder" })
+    )
+    expect(openCreateFolder).toHaveBeenCalledWith({ parentId: "root" })
+    fireEvent.click(
+      within(cards[3]).getByRole("button", { name: "Create VM" })
+    )
+    expect(openCreateVm).toHaveBeenCalledWith({ initialFolderId: "" })
+    fireEvent.click(
+      within(cards[4]).getByRole("button", { name: "Create VNet" })
+    )
+    expect(
+      screen.getByRole("dialog", { name: "Create VNets" })
+    ).toBeInTheDocument()
+    expect(
+      within(cards[5]).getByRole("link", { name: "Create pod" })
+    ).toHaveAttribute("href", "/pods/create")
   })
 
   it("mounts the cluster section while principals are still loading", async () => {

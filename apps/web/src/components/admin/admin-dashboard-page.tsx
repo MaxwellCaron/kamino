@@ -5,7 +5,6 @@ import {
   EmptyTitle,
 } from "@workspace/ui/components/empty"
 import { AdminClusterCard } from "@/components/admin/admin-cluster-card"
-import { AdminDashboardActionButtons } from "@/components/admin/admin-dashboard-action-buttons"
 import { AdminDashboardHeader } from "@/components/admin/admin-dashboard-header"
 import { AdminDashboardPrincipalsCards } from "@/components/admin/admin-dashboard-principals-cards"
 import { InlineErrorAlert } from "@/components/feedback/inline-error-alert"
@@ -40,10 +39,6 @@ export function AdminDashboardPage() {
 
         <div className="xl:col-span-12">
           <AdminDashboardHeader {...dashboard.header} />
-        </div>
-
-        <div className="xl:col-span-12">
-          <AdminDashboardActionButtons />
         </div>
 
         <AdminClusterCard {...dashboard.cluster} />

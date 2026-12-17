@@ -295,26 +295,22 @@ export function getDirectoryPreview(
 }
 
 export type AdminStats = {
-  users: number
-  groups: number
-  folders: number
-  vms: number
-  templates: number
+  users: number | undefined
+  groups: number | undefined
+  folders: number | undefined
+  vms: number | undefined
+  pods: number | undefined
+  vnets: number | undefined
 }
 
-export function countInventoryStats(
-  nodes: Array<ApiTreeNode> | undefined
-): Pick<AdminStats, "folders" | "vms" | "templates"> {
-  const counts = { folders: 0, vms: 0, templates: 0 }
-  if (!nodes) return counts
+export function countInventoryStats(nodes: Array<ApiTreeNode>) {
+  const counts = { folders: 0, vms: 0 }
 
   function walk(entries: Array<ApiTreeNode>) {
     for (const node of entries) {
       if (node.kind === "folder") {
         counts.folders++
-      } else if (node.vm?.is_template) {
-        counts.templates++
-      } else {
+      } else if (!node.vm?.is_template) {
         counts.vms++
       }
       if (node.children?.length) walk(node.children)
