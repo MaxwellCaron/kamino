@@ -23,7 +23,7 @@ export function SiteCommandProvider({
     function onKeyDown(event: KeyboardEvent) {
       if (
         !commandMenuAvailable ||
-        event.key.toLowerCase() !== "k" ||
+        (event.key !== "k" && event.key !== "K") ||
         (!event.metaKey && !event.ctrlKey)
       )
         return

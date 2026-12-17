@@ -110,9 +110,7 @@ function getUsageChartLayout(
     margin,
     gridTicks: compact ? 2 : 3,
     usageStrokeWidth: compact ? 1.5 : 2,
-    tooltipClassName: compact
-      ? "-translate-y-[calc(30%+0.5rem)]"
-      : undefined,
+    tooltipClassName: compact ? "top-auto! bottom-0 w-max" : undefined,
     xAxisTicks: compact ? 2 : xAxisConfig.numTicks,
     xAxisTickerHalfWidth: compact ? 18 : xAxisConfig.tickerHalfWidth,
   }
@@ -214,6 +212,7 @@ function UsageChartBody({
         />
         <ChartTooltip
           className={layout.tooltipClassName}
+          damping={compact ? 0 : undefined}
           content={({ point }) => {
             const used = Number(point.used ?? 0)
             const total = Number(point.total ?? 0)

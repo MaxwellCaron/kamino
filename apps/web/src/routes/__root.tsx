@@ -218,7 +218,7 @@ function ThemeHotkey() {
       }
 
       if (
-        event.key.toLowerCase() !== "d" ||
+        (event.key !== "d" && event.key !== "D") ||
         !event.shiftKey ||
         !(event.metaKey || event.ctrlKey)
       ) {

@@ -49,7 +49,7 @@ export function AdminNodeTable({
 }) {
   return (
     <div className="overflow-x-auto overflow-y-hidden">
-      <Table className="min-w-4xl table-fixed">
+      <Table className="min-w-4xl table-fixed overflow-clip">
         <colgroup>
           <col className="w-[min(12rem,28vw)] max-w-48" />
           <col className="w-[min(7rem,16vw)] max-w-28" />

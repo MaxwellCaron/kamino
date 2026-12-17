@@ -45,7 +45,7 @@ export function AdminSharedStorageTable({
 
   return (
     <div className="overflow-x-auto overflow-y-hidden border-t">
-      <Table className="min-w-4xl table-fixed">
+      <Table className="min-w-4xl table-fixed overflow-clip">
         <colgroup>
           <col className={nameColumnClassName} />
           <col className={typeColumnClassName} />
